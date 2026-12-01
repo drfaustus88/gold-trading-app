@@ -6,9 +6,11 @@ app:
   environment: "development"   # development | paper | live
 
 data:
-  primary_symbol: "GC=F"       # Gold futures (Yahoo)
+  primary_provider: "etoro"
+  primary_symbol: "GOLD"       # eToro non-expiry gold (instrumentId 18)
   alt_symbols:
-    - "XAUUSD=X"
+    - "GLD"                    # SPDR Gold ETF on eToro
+    - "GC=F"                   # Yahoo gold futures (fallback)
   default_timeframe: "1h"
   history_days: 365
 
