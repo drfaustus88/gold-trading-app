@@ -1,8 +1,8 @@
 # Gold Trading App
 
-Professional Python application for gold trading research, backtesting, risk management, and (optional) live execution via **eToro**.
+Professional Python application for gold trading research, backtesting, risk management, and live execution.
 
-> **Status**: Strategy Framework + Backtester ready. Long & Short supported.
+> **Recommended Broker**: **OANDA** (much easier verification than eToro)
 
 **Investor Note**: At the end of every major phase we publish a downloadable Android APK as a GitHub Release.
 
@@ -11,45 +11,58 @@ Professional Python application for gold trading research, backtesting, risk man
 ## Project Progress
 
 ```
-Overall Progress: [███████░░░░░░░░░░░░░] 45%
+Overall Progress: [███████░░░░░░░░░░░░░] 48%
 ```
 
-| Phase | Description | Status | Progress | APK Release |
-|-------|-------------|--------|----------|-------------|
-| **1. Foundation** | Repo structure, packaging, config, logging, core models | ✅ Complete | 100% | Pending |
-| **2. Data Layer** | eToro GOLD provider (live + historical), storage | ✅ Complete | 100% | Pending |
-| **3. Strategy Framework** | Base strategy + indicators + RSI & MA strategies | ✅ Complete | 100% | Pending |
-| **4. Backtesting** | Full long/short engine + comparison tools | ✅ Complete | 100% | Pending |
-| **5. Risk Management** | Position sizing & limits | ⏳ Next | 0% | Yes |
-| **6. Execution / Broker** | Paper + live via eToro | ⏳ Planned | 0% | Yes |
-| **7. Mobile / Dashboard** | Android app | ⏳ Planned | 0% | Yes |
-| **8. Hardening** | Tests, CI, polish | ⏳ Planned | 0% | Yes |
+| Phase | Description | Status |
+|-------|-------------|--------|
+| **1. Foundation** | Repo structure, packaging, config, logging, core models | ✅ Complete |
+| **2. Data Layer** | Multi-broker providers (OANDA + eToro + Yahoo) | ✅ Complete |
+| **3. Strategy Framework** | RSI + MA Crossover + indicators | ✅ Complete |
+| **4. Backtesting** | Full long/short engine | ✅ Complete |
+| **5. Risk Management** | Position sizing & limits | ⏳ Next |
+| **6. Execution** | Paper + live | ⏳ Planned |
+| **7. Mobile / Dashboard** | Android APK | ⏳ Planned |
 
 ---
 
-## Quick Backtest Comparison
+## Supported Brokers
+
+| Broker     | Gold Symbol | Verification | Status      | Recommendation      |
+|------------|-------------|--------------|-------------|---------------------|
+| **OANDA**  | `XAU_USD`   | Easier       | Ready       | **Primary choice**  |
+| eToro      | `GOLD`      | Harder       | Ready       | Secondary           |
+| Yahoo Finance | `GC=F`   | None         | Ready       | Fallback only       |
+
+---
+
+## How to get OANDA API access (Practice account)
+
+1. Go to → [https://www.oanda.com](https://www.oanda.com)
+2. Open a **Practice** account (very easy, usually approved quickly)
+3. Log in → go to **Manage API Access** (or Account → API)
+4. Generate a **Personal Access Token**
+5. Copy your **Account ID** and **API Token**
+
+Then set:
 
 ```bash
-export ETORO_API_KEY="your_key"
-export ETORO_USER_KEY="your_user_key"
-
-python scripts/compare_strategies.py
+export OANDA_API_TOKEN="your_token_here"
+export OANDA_ACCOUNT_ID="your-account-id"
 ```
-
-This runs:
-- RSI Mean Reversion (25/75 and classic 30/70)
-- Moving Average Crossover (12/26 and 8/21)
-
-on the same GOLD 1h data and prints a side-by-side comparison.
 
 ---
 
-## Current Capabilities
+## Quick test
 
-- Live + historical GOLD data from eToro
-- RSI Mean Reversion strategy (tunable)
-- Moving Average Crossover strategy
-- Full long **and** short backtesting
-- Win rate, max drawdown, equity tracking
+```bash
+python -c "
+from gold_trader.data.providers import OandaProvider
+p = OandaProvider(practice=True)
+print(p.get_live_quote())
+"
+```
 
-**Next up**: Risk Management module → then first investor APK.
+---
+
+**Next**: Risk Management module + first investor APK.
