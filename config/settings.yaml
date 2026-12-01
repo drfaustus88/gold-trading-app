@@ -1,0 +1,29 @@
+# Global settings for Gold Trading App
+
+app:
+  name: "Gold Trader"
+  version: "0.1.0"
+  environment: "development"   # development | paper | live
+
+data:
+  primary_symbol: "GC=F"       # Gold futures (Yahoo)
+  alt_symbols:
+    - "XAUUSD=X"
+  default_timeframe: "1h"
+  history_days: 365
+
+risk:
+  max_risk_per_trade: 0.01     # 1% of equity
+  max_daily_drawdown: 0.03     # 3%
+  max_open_positions: 3
+  default_stop_loss_pct: 0.005 # 0.5%
+  default_take_profit_pct: 0.01
+
+backtest:
+  initial_capital: 10000
+  commission_per_trade: 0.0
+  slippage_bps: 2
+
+logging:
+  level: "INFO"
+  format: "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
