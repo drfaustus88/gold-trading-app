@@ -6,6 +6,9 @@ python-dotenv>=1.0
 requests>=2.31
 yfinance>=0.2
 
+# Windows only, on the PC where Exness MT5 is installed.
+# MetaTrader5>=5.0.45
+
 # Development (optional)
 # pytest>=7.4
 # pytest-cov>=4.1
