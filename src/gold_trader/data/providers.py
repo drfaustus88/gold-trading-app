@@ -58,6 +58,19 @@ class EtoroProvider(DataProvider):
     GOLD_INSTRUMENT_ID = 18
     GOLD_SYMBOL = "GOLD"
 
+    # Map our internal timeframe names to eToro interval values
+    INTERVAL_MAP = {
+        "1m": "1m",
+        "5m": "5m",
+        "10m": "10m",
+        "15m": "15m",
+        "30m": "30m",
+        "1h": "1h",
+        "4h": "4h",
+        "1d": "1d",
+        "1w": "1w",
+    }
+
     def __init__(
         self,
         api_key: Optional[str] = None,
@@ -85,7 +98,7 @@ class EtoroProvider(DataProvider):
     def _get(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
         url = f"{self.BASE_URL}{path}"
         try:
-            resp = self.session.get(url, params=params, timeout=15)
+            resp = self.session.get(url, params=params, timeout=20)
             if resp.status_code == 429:
                 logger.warning("eToro rate limit hit (429). Back off and retry later.")
                 return None
@@ -97,12 +110,13 @@ class EtoroProvider(DataProvider):
 
     def get_live_quote(self, symbol: str = "GOLD") -> Optional[dict]:
         """Return live bid/ask/spread for GOLD."""
-        # Prefer instrumentId for reliability
-        data = self._get("/api/v1/market-data/instruments/rates", {"instrumentIds": self.GOLD_INSTRUMENT_ID})
+        data = self._get(
+            "/api/v1/market-data/instruments/rates",
+            {"instrumentIds": self.GOLD_INSTRUMENT_ID},
+        )
         if not data:
             return None
 
-        # Response shape can vary slightly; handle common forms
         rates = data.get("rates") or data.get("results") or data
         if isinstance(rates, list) and rates:
             rate = rates[0]
@@ -142,19 +156,54 @@ class EtoroProvider(DataProvider):
         limit: int = 500,
     ) -> List[Bar]:
         """
-        Fetch historical candles.
+        Fetch historical OHLC candles from eToro.
 
-        Note: Exact candle endpoint path may need adjustment based on
-        the latest eToro Public API docs. This is a solid starting point.
+        Uses: GET /api/v1/data/instruments/{instrumentId}/candles
         """
-        # Common pattern used by eToro public API
-        # /api/v1/market-data/instruments/{id}/history/candles/...
-        # For now return empty + log – we will refine with real endpoint testing.
-        logger.warning(
-            "get_historical for eToro not fully wired yet. "
-            "Use get_latest / get_live_quote for live data."
+        interval = self.INTERVAL_MAP.get(timeframe, "1h")
+        # eToro max per page is 2000
+        page_limit = min(limit, 2000)
+
+        params = {
+            "interval": interval,
+            "limit": page_limit,
+            "side": "bid",  # consistent with most trading systems
+        }
+
+        data = self._get(
+            f"/api/v1/data/instruments/{self.GOLD_INSTRUMENT_ID}/candles",
+            params=params,
         )
-        return []
+
+        if not data or "results" not in data:
+            logger.warning("No historical data returned from eToro")
+            return []
+
+        bars: List[Bar] = []
+        for candle in data["results"]:
+            try:
+                ts = datetime.fromisoformat(
+                    candle["time"].replace("Z", "+00:00")
+                )
+                bars.append(
+                    Bar(
+                        timestamp=ts,
+                        open=float(candle["open"]),
+                        high=float(candle["high"]),
+                        low=float(candle["low"]),
+                        close=float(candle["close"]),
+                        volume=float(candle["volume"]) if candle.get("volume") else 0.0,
+                        symbol="GOLD",
+                    )
+                )
+            except (KeyError, ValueError, TypeError) as e:
+                logger.debug("Skipping bad candle: %s", e)
+                continue
+
+        # eToro returns newest first → reverse to chronological order
+        bars.reverse()
+        logger.info("Fetched %d historical bars for GOLD (%s)", len(bars), interval)
+        return bars
 
 
 class YahooFinanceProvider(DataProvider):
@@ -172,7 +221,6 @@ class YahooFinanceProvider(DataProvider):
         try:
             import yfinance as yf
             ticker = yf.Ticker(symbol)
-            # Map simple timeframes
             interval_map = {
                 "1m": "1m", "5m": "5m", "15m": "15m",
                 "1h": "1h", "4h": "1h", "1d": "1d",
