@@ -2,7 +2,7 @@
 
 Professional Python application for gold trading research, backtesting, risk management, and (optional) live execution via **eToro**.
 
-> **Status**: Data Layer in progress. eToro connected & live GOLD quotes working.
+> **Status**: Data Layer nearly complete. Live quotes + historical candles working.
 
 **Investor Note**: At the end of every major phase we publish a downloadable Android APK as a GitHub Release.
 
@@ -11,13 +11,13 @@ Professional Python application for gold trading research, backtesting, risk man
 ## Project Progress
 
 ```
-Overall Progress: [███░░░░░░░░░░░░░░░░░] 18%
+Overall Progress: [████░░░░░░░░░░░░░░░░] 25%
 ```
 
 | Phase | Description | Status | Progress | APK Release |
 |-------|-------------|--------|----------|-------------|
 | **1. Foundation** | Repo structure, packaging, config, logging, core models | ✅ Complete | 100% | Pending |
-| **2. Data Layer** | eToro GOLD provider, live quotes, storage | 🔄 In Progress | 40% | Yes – Live gold price demo APK |
+| **2. Data Layer** | eToro GOLD provider (live + historical), storage | 🔄 Almost done | 85% | Yes – Live gold price demo APK |
 | **3. Strategy Framework** | Base strategy + indicators | ⏳ Planned | 0% | Yes |
 | **4. Risk Management** | Position sizing & limits | ⏳ Planned | 0% | Yes |
 | **5. Backtesting Engine** | Historical simulation | ⏳ Planned | 0% | Yes |
@@ -29,15 +29,13 @@ Overall Progress: [███░░░░░░░░░░░░░░░░░]
 
 ## Broker: eToro
 
-- **Primary instrument**: `GOLD` (instrumentId **18**) – non-expiring gold
-- Live bid/ask confirmed working
-- Also supports `GLD` (SPDR Gold ETF)
-- Full demo + real trading scopes available
+- **Primary instrument**: `GOLD` (instrumentId **18**)
+- Live bid/ask + full historical candles (1m → 1w) working
+- Also supports `GLD`
 
 ### Quick live price check
 
 ```bash
-# Set your keys first
 export ETORO_API_KEY="your_key"
 export ETORO_USER_KEY="your_user_key"
 
@@ -46,12 +44,11 @@ python scripts/live_gold_price.py
 
 ---
 
-## Current Focus
+## What’s done in Data Layer
 
-Finishing the Data Layer:
 - [x] EtoroProvider with live quotes
-- [x] Basic storage
-- [ ] Historical candles (next)
-- [ ] Clean integration tests
+- [x] Historical OHLC candles (real endpoint)
+- [x] Basic file storage
+- [ ] Final polish + simple integration test (next)
 
-Once historical data is solid we move to strategies and cut the first investor APK
+Once the last polish is done we freeze Phase 2 and start the first investor APK.
