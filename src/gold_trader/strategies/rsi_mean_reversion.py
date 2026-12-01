@@ -13,15 +13,15 @@ class RSIMeanReversion(Strategy):
     """
     Mean-reversion using RSI.
 
-    - Buy when RSI drops below oversold threshold
-    - Sell when RSI rises above overbought threshold
+    - Buy when RSI crosses up from oversold
+    - Sell (or short) when RSI crosses down from overbought
     """
 
     def __init__(
         self,
         period: int = 14,
-        oversold: float = 30.0,
-        overbought: float = 70.0,
+        oversold: float = 25.0,      # slightly more aggressive than classic 30
+        overbought: float = 75.0,    # slightly more aggressive than classic 70
         symbol: str = "GOLD",
     ) -> None:
         super().__init__(name="RSI_MeanReversion", symbol=symbol)
@@ -39,25 +39,27 @@ class RSIMeanReversion(Strategy):
         curr_rsi = rsi_values[-1]
         prev_rsi = rsi_values[-2]
 
-        if curr_rsi != curr_rsi:  # NaN
+        if curr_rsi != curr_rsi:  # NaN check
             return None
 
-        # Crossed up from oversold
+        # Crossed up from oversold → BUY
         if prev_rsi < self.oversold <= curr_rsi:
+            strength = min(1.0, (self.oversold - prev_rsi) / 15 + 0.55)
             return Signal(
                 symbol=self.symbol,
                 side=Side.BUY,
-                strength=min(1.0, (self.oversold - prev_rsi) / 20 + 0.5),
+                strength=strength,
                 timestamp=bars[-1].timestamp,
                 reason=f"RSI crossed above {self.oversold:.0f} (was {prev_rsi:.1f})",
             )
 
-        # Crossed down from overbought
+        # Crossed down from overbought → SELL / SHORT
         if prev_rsi > self.overbought >= curr_rsi:
+            strength = min(1.0, (prev_rsi - self.overbought) / 15 + 0.55)
             return Signal(
                 symbol=self.symbol,
                 side=Side.SELL,
-                strength=min(1.0, (prev_rsi - self.overbought) / 20 + 0.5),
+                strength=strength,
                 timestamp=bars[-1].timestamp,
                 reason=f"RSI crossed below {self.overbought:.0f} (was {prev_rsi:.1f})",
             )
