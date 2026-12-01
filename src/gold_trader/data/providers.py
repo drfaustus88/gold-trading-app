@@ -1,7 +1,8 @@
 """Data providers for gold prices.
 
-Primary provider: eToro (GOLD instrument).
-Fallback: Yahoo Finance (GC=F).
+Primary recommended: OANDA (easier verification)
+Secondary: eToro
+Fallback: Yahoo Finance (GC=F)
 """
 
 from __future__ import annotations
@@ -42,23 +43,195 @@ class DataProvider(ABC):
         return None
 
 
+class OandaProvider(DataProvider):
+    """
+    OANDA v20 REST API provider.
+
+    Gold instrument: XAU_USD
+
+    Authentication:
+    - Set OANDA_API_TOKEN and OANDA_ACCOUNT_ID in environment
+    - Use practice account first (easier verification)
+
+    Practice base URL: https://api-fxpractice.oanda.com
+    Live base URL:     https://api-fxtrade.oanda.com
+    """
+
+    GOLD_INSTRUMENT = "XAU_USD"
+
+    # OANDA granularity mapping
+    GRANULARITY_MAP = {
+        "1m": "M1",
+        "5m": "M5",
+        "15m": "M15",
+        "30m": "M30",
+        "1h": "H1",
+        "4h": "H4",
+        "1d": "D",
+        "1w": "W",
+    }
+
+    def __init__(
+        self,
+        api_token: Optional[str] = None,
+        account_id: Optional[str] = None,
+        practice: bool = True,
+    ) -> None:
+        self.api_token = api_token or os.getenv("OANDA_API_TOKEN")
+        self.account_id = account_id or os.getenv("OANDA_ACCOUNT_ID")
+        self.practice = practice
+
+        if practice:
+            self.base_url = "https://api-fxpractice.oanda.com"
+        else:
+            self.base_url = "https://api-fxtrade.oanda.com"
+
+        if not self.api_token:
+            logger.warning(
+                "OandaProvider: OANDA_API_TOKEN not set. "
+                "Live calls will fail until credentials are provided."
+            )
+
+        self.session = requests.Session()
+        if self.api_token:
+            self.session.headers.update({
+                "Authorization": f"Bearer {self.api_token}",
+                "Accept-Datetime-Format": "RFC3339",
+                "Content-Type": "application/json",
+            })
+
+        env = "PRACTICE" if practice else "LIVE"
+        logger.info("OandaProvider initialized (%s) - instrument=%s", env, self.GOLD_INSTRUMENT)
+
+    def _get(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
+        url = f"{self.base_url}{path}"
+        try:
+            resp = self.session.get(url, params=params, timeout=20)
+            if resp.status_code == 429:
+                logger.warning("OANDA rate limit hit (429). Back off and retry later.")
+                return None
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as e:
+            logger.error("OANDA API request failed: %s", e)
+            return None
+
+    def get_live_quote(self, symbol: str = "XAU_USD") -> Optional[dict]:
+        """Return live bid/ask for XAU_USD."""
+        data = self._get(
+            f"/v3/accounts/{self.account_id}/pricing",
+            {"instruments": self.GOLD_INSTRUMENT},
+        )
+        if not data or "prices" not in data:
+            return None
+
+        prices = data["prices"]
+        if not prices:
+            return None
+
+        price = prices[0]
+        bids = price.get("bids", [])
+        asks = price.get("asks", [])
+
+        bid = float(bids[0]["price"]) if bids else None
+        ask = float(asks[0]["price"]) if asks else None
+
+        return {
+            "symbol": "XAU_USD",
+            "bid": bid,
+            "ask": ask,
+            "spread": (ask - bid) if (ask and bid) else None,
+            "asOf": price.get("time"),
+            "tradeable": price.get("tradeable", False),
+        }
+
+    def get_latest(self, symbol: str = "XAU_USD") -> Optional[Bar]:
+        """Return a Bar built from the latest mid price."""
+        quote = self.get_live_quote(symbol)
+        if not quote or quote.get("ask") is None or quote.get("bid") is None:
+            return None
+
+        mid = (float(quote["ask"]) + float(quote["bid"])) / 2.0
+        ts = datetime.now(timezone.utc)
+
+        return Bar(
+            timestamp=ts,
+            open=mid,
+            high=mid,
+            low=mid,
+            close=mid,
+            volume=0.0,
+            symbol="XAU_USD",
+        )
+
+    def get_historical(
+        self,
+        symbol: str = "XAU_USD",
+        timeframe: str = "1h",
+        limit: int = 500,
+    ) -> List[Bar]:
+        """
+        Fetch historical candles from OANDA.
+
+        Uses: GET /v3/instruments/{instrument}/candles
+        """
+        granularity = self.GRANULARITY_MAP.get(timeframe, "H1")
+        count = min(limit, 5000)  # OANDA max is 5000
+
+        params = {
+            "granularity": granularity,
+            "count": count,
+            "price": "M",  # midpoint
+        }
+
+        data = self._get(
+            f"/v3/instruments/{self.GOLD_INSTRUMENT}/candles",
+            params=params,
+        )
+
+        if not data or "candles" not in data:
+            logger.warning("No historical data returned from OANDA")
+            return []
+
+        bars: List[Bar] = []
+        for candle in data["candles"]:
+            if not candle.get("complete", True):
+                continue  # skip incomplete candle
+            try:
+                mid = candle["mid"]
+                ts = datetime.fromisoformat(
+                    candle["time"].replace("Z", "+00:00")
+                )
+                bars.append(
+                    Bar(
+                        timestamp=ts,
+                        open=float(mid["o"]),
+                        high=float(mid["h"]),
+                        low=float(mid["l"]),
+                        close=float(mid["c"]),
+                        volume=float(candle.get("volume", 0)),
+                        symbol="XAU_USD",
+                    )
+                )
+            except (KeyError, ValueError, TypeError) as e:
+                logger.debug("Skipping bad candle: %s", e)
+                continue
+
+        logger.info("Fetched %d historical bars for XAU_USD (%s)", len(bars), granularity)
+        return bars
+
+
 class EtoroProvider(DataProvider):
     """
     eToro Public API provider.
 
     Primary instrument for gold: symbol="GOLD", instrumentId=18
-    (Non-expiring gold CFD on eToro).
-
-    Authentication:
-    - Set ETORO_API_KEY and ETORO_USER_KEY in environment
-      or pass them to the constructor.
     """
 
     BASE_URL = "https://public-api.etoro.com"
     GOLD_INSTRUMENT_ID = 18
     GOLD_SYMBOL = "GOLD"
 
-    # Map our internal timeframe names to eToro interval values
     INTERVAL_MAP = {
         "1m": "1m",
         "5m": "5m",
@@ -109,7 +282,6 @@ class EtoroProvider(DataProvider):
             return None
 
     def get_live_quote(self, symbol: str = "GOLD") -> Optional[dict]:
-        """Return live bid/ask/spread for GOLD."""
         data = self._get(
             "/api/v1/market-data/instruments/rates",
             {"instrumentIds": self.GOLD_INSTRUMENT_ID},
@@ -131,7 +303,6 @@ class EtoroProvider(DataProvider):
         return None
 
     def get_latest(self, symbol: str = "GOLD") -> Optional[Bar]:
-        """Return a Bar built from the latest mid price."""
         quote = self.get_live_quote(symbol)
         if not quote or quote.get("ask") is None or quote.get("bid") is None:
             return None
@@ -155,19 +326,13 @@ class EtoroProvider(DataProvider):
         timeframe: str = "1h",
         limit: int = 500,
     ) -> List[Bar]:
-        """
-        Fetch historical OHLC candles from eToro.
-
-        Uses: GET /api/v1/data/instruments/{instrumentId}/candles
-        """
         interval = self.INTERVAL_MAP.get(timeframe, "1h")
-        # eToro max per page is 2000
         page_limit = min(limit, 2000)
 
         params = {
             "interval": interval,
             "limit": page_limit,
-            "side": "bid",  # consistent with most trading systems
+            "side": "bid",
         }
 
         data = self._get(
@@ -200,7 +365,6 @@ class EtoroProvider(DataProvider):
                 logger.debug("Skipping bad candle: %s", e)
                 continue
 
-        # eToro returns newest first → reverse to chronological order
         bars.reverse()
         logger.info("Fetched %d historical bars for GOLD (%s)", len(bars), interval)
         return bars
