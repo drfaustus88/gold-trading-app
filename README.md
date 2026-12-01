@@ -2,7 +2,7 @@
 
 Professional Python application for gold trading research, backtesting, risk management, and (optional) live execution via **eToro**.
 
-> **Status**: ✅ **Phase 2 (Data Layer) Complete**. Ready for Strategy Framework + first investor APK.
+> **Status**: Phase 3 (Strategy Framework) in progress.
 
 **Investor Note**: At the end of every major phase we publish a downloadable Android APK as a GitHub Release.
 
@@ -11,14 +11,14 @@ Professional Python application for gold trading research, backtesting, risk man
 ## Project Progress
 
 ```
-Overall Progress: [█████░░░░░░░░░░░░░░░] 30%
+Overall Progress: [██████░░░░░░░░░░░░░░] 38%
 ```
 
 | Phase | Description | Status | Progress | APK Release |
 |-------|-------------|--------|----------|-------------|
 | **1. Foundation** | Repo structure, packaging, config, logging, core models | ✅ Complete | 100% | Pending |
-| **2. Data Layer** | eToro GOLD provider (live + historical), storage, tests | ✅ Complete | 100% | Next |
-| **3. Strategy Framework** | Base strategy + indicators | ⏳ Next | 0% | Yes |
+| **2. Data Layer** | eToro GOLD provider (live + historical), storage, tests | ✅ Complete | 100% | Pending |
+| **3. Strategy Framework** | Base strategy + indicators + example strategies | 🔄 In Progress | 60% | Yes |
 | **4. Risk Management** | Position sizing & limits | ⏳ Planned | 0% | Yes |
 | **5. Backtesting Engine** | Historical simulation | ⏳ Planned | 0% | Yes |
 | **6. Execution / Broker** | Paper + live via eToro | ⏳ Planned | 0% | Yes |
@@ -27,39 +27,30 @@ Overall Progress: [█████░░░░░░░░░░░░░░░]
 
 ---
 
+## Strategy Framework (current)
+
+### Indicators
+- SMA, EMA
+- RSI (Wilder)
+- ATR
+
+### Included Strategies
+1. **MovingAverageCrossover** – classic EMA cross (12/26)
+2. **RSIMeanReversion** – buy oversold / sell overbought (great for gold ranges)
+
+Both strategies output clean `Signal` objects that the rest of the system can consume.
+
+---
+
 ## Broker: eToro
 
-- **Primary instrument**: `GOLD` (instrumentId **18**)
-- Live bid/ask + full historical candles (1m → 1w) fully working
-- Clean provider + unit tests included
-
-### Quick live price check
+- Primary instrument: `GOLD` (instrumentId 18)
+- Live + historical data fully working
 
 ```bash
-export ETORO_API_KEY="your_key"
-export ETORO_USER_KEY="your_user_key"
-
 python scripts/live_gold_price.py
 ```
 
 ---
 
-## What’s done
-
-### Phase 1 – Foundation ✅
-Strong src-layout, core models, config, logging, CI skeleton.
-
-### Phase 2 – Data Layer ✅
-- `EtoroProvider` with live quotes + historical OHLC
-- File-based storage
-- Unit tests (live tests skip cleanly without credentials)
-- Improved CLI script
-
----
-
-## Next Up
-
-1. Strategy Framework (base strategy + a couple of gold-friendly indicators)
-2. First investor APK (live gold price + basic dashboard)
-
-Ready when you are.
+**Next**: Finish strategy polish → Risk Management → First investor APK
