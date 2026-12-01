@@ -11,7 +11,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from gold_trader.core.models import Order, OrderStatus, OrderType, Position, Side
+from gold_trader.core.models import Bar, Order, OrderStatus, OrderType, Position, Side
 from gold_trader.execution.broker import Broker
 
 
@@ -61,6 +61,27 @@ class ExnessMT5Broker(Broker):
         self.config = config
         self._mt5 = self._load_package()
         self._connect()
+
+    def copy_bars(self, count: int = 200) -> list[Bar]:
+        mt5 = self._mt5
+        self._prepare_symbol(self.config.symbol)
+        rates = mt5.copy_rates_from_pos(self.config.symbol, mt5.TIMEFRAME_H1, 0, count)
+        if rates is None or len(rates) == 0:
+            raise RuntimeError(f"No {self.config.symbol} bars: {mt5.last_error()}")
+        bars: list[Bar] = []
+        for row in rates:
+            bars.append(
+                Bar(
+                    timestamp=datetime.fromtimestamp(int(row["time"]), tz=timezone.utc),
+                    open=float(row["open"]),
+                    high=float(row["high"]),
+                    low=float(row["low"]),
+                    close=float(row["close"]),
+                    volume=float(row["tick_volume"]),
+                    symbol=self.config.symbol,
+                )
+            )
+        return bars
 
     def place_order(self, order: Order) -> Order:
         mt5 = self._mt5
