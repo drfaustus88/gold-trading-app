@@ -31,7 +31,17 @@ Professional Python gold trading research and risk management application.
 
 Read-only XAUUSDm monitoring, account equity, RSI signals, daily drawdown and MT5 connection status.
 
-**APK status: Not yet built or released.**
+**APK status: Demo build available (dashboard preview only).**
+
+### Download the Android monitor (demo build)
+
+[**Download the latest APK**](https://github.com/drfaustus88/gold-trading-app/releases/latest)
+
+Open the link on your Android phone, download `app-debug.apk`, and allow "Install unknown apps" for your browser when Android asks.
+
+- This is a **debug demo build** of a dashboard screen. It is not yet connected to live trading data.
+- The trading bot runs on a Windows PC with MetaTrader 5. The phone app does not place trades.
+- Trading gold and forex carries a high risk of loss. Nothing here is financial advice, and backtested or past results do not predict future results. Test on a demo account first.
 
 ## Safety
 
