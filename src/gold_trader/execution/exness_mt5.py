@@ -7,7 +7,9 @@ that terminal. It is not a website API.
 
 from __future__ import annotations
 
+import math
 import os
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -84,6 +86,9 @@ class ExnessMT5Broker(Broker):
         return bars
 
     def place_order(self, order: Order) -> Order:
+        order.status = OrderStatus.REJECTED
+        return order
+
         mt5 = self._mt5
         symbol = order.symbol or self.config.symbol
         self._prepare_symbol(symbol)
@@ -127,7 +132,7 @@ class ExnessMT5Broker(Broker):
 
     def get_positions(self) -> list[Position]:
         mt5 = self._mt5
-        rows = mt5.positions_get(symbol=self.config.symbol) or []
+        rows = mt5.positions_get() or []
         positions: list[Position] = []
         for row in rows:
             side = Side.BUY if row.type == mt5.POSITION_TYPE_BUY else Side.SELL
@@ -151,28 +156,104 @@ class ExnessMT5Broker(Broker):
             raise RuntimeError("MT5 did not return the account.")
         return float(info.balance)
 
+    def get_equity(self) -> float:
+        info = self._mt5.account_info()
+        if info is None:
+            raise RuntimeError("MT5 did not return the account.")
+        return float(info.equity)
+
     def _connect(self) -> None:
         mt5 = self._mt5
         path = self.config.terminal_path or None
         ok = mt5.initialize(path) if path else mt5.initialize()
+
         if not ok:
-            raise RuntimeError(f"MT5 did not start: {mt5.last_error()}")
-        if not mt5.login(self.config.login, password=self.config.password, server=self.config.server):
-            raise RuntimeError(f"Exness login failed: {mt5.last_error()}")
+            raise RuntimeError("MT5 did not start: " + str(mt5.last_error()))
+
+        account = mt5.account_info()
+
+        if account is None:
+            mt5.shutdown()
+            raise RuntimeError(
+                "No authenticated MT5 session. Open Exness MT5 and log in manually."
+            )
+
+        if account.server != self.config.server:
+            mt5.shutdown()
+            raise RuntimeError(
+                "Wrong MT5 server: expected " + self.config.server + ", got " + account.server + "."
+            )
+
+        if account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO:
+            mt5.shutdown()
+            raise RuntimeError("Safety check failed: this is not a demo account.")
 
     def _prepare_symbol(self, symbol: str) -> None:
         info = self._mt5.symbol_info(symbol)
         if info is None or not self._mt5.symbol_select(symbol, True):
             raise RuntimeError(f"{symbol} is not on this Exness account. Show it in Market Watch.")
 
-    def _lots_for(self, symbol: str, ounces: float) -> float:
+    def get_volume_specs(self, symbol: str) -> tuple[float, float, float]:
+        self._prepare_symbol(symbol)
         info = self._mt5.symbol_info(symbol)
-        contract = float(info.trade_contract_size) or 100.0
-        lots = ounces / contract
-        step = float(info.volume_step) or 0.01
-        minimum = float(info.volume_min) or step
-        lots = max(minimum, round(lots / step) * step)
-        return float(f"{lots:.2f}")
+        if info is None:
+            raise RuntimeError()
+        values = (float(info.volume_min), float(info.volume_max), float(info.volume_step))
+        if not all(math.isfinite(x) and x > 0 for x in values):
+            raise RuntimeError()
+        minimum, maximum, step = values
+        if maximum < minimum:
+            raise RuntimeError()
+        return values
+
+    def calculate_loss_per_lot(self, symbol: str, side: Side, entry_price: float, stop_loss: float) -> float:
+        import math
+
+        mt5 = self._mt5
+        self._prepare_symbol(symbol)
+
+        if side not in (Side.BUY, Side.SELL):
+            raise ValueError("Invalid trade side.")
+        if not all(math.isfinite(float(x)) and float(x) > 0 for x in (entry_price, stop_loss)):
+            raise ValueError("Prices must be finite and positive.")
+        if side == Side.BUY and stop_loss >= entry_price:
+            raise ValueError("BUY stop-loss must be below entry.")
+        if side == Side.SELL and stop_loss <= entry_price:
+            raise ValueError("SELL stop-loss must be above entry.")
+
+        order_type = mt5.ORDER_TYPE_BUY if side == Side.BUY else mt5.ORDER_TYPE_SELL
+        result = mt5.order_calc_profit(
+            order_type, symbol, 1.0, float(entry_price), float(stop_loss)
+        )
+        if result is None or not math.isfinite(float(result)) or float(result) >= 0:
+            raise RuntimeError("MT5 could not calculate a valid one-lot loss.")
+
+        return abs(float(result))
+
+    def _lots_for(self, symbol: str, lots: float) -> float:
+        info = self._mt5.symbol_info(symbol)
+        if info is None or isinstance(lots, bool):
+            return 0.0
+        try:
+            value = float(lots)
+            minimum = Decimal(str(info.volume_min))
+            maximum = Decimal(str(info.volume_max))
+            step = Decimal(str(info.volume_step))
+            if not math.isfinite(value) or value <= 0:
+                return 0.0
+            if not all(math.isfinite(float(x)) for x in (minimum, maximum, step)):
+                return 0.0
+            if minimum <= 0 or maximum < minimum or step <= 0:
+                return 0.0
+            steps = (Decimal(str(value)) / step).to_integral_value(rounding=ROUND_FLOOR)
+            normalized = steps * step
+            if normalized > maximum:
+                normalized = (maximum / step).to_integral_value(rounding=ROUND_FLOOR) * step
+            if normalized < minimum:
+                return 0.0
+            return float(normalized)
+        except (TypeError, ValueError, InvalidOperation, ZeroDivisionError, OverflowError):
+            return 0.0
 
     def _filling(self, symbol: str) -> int:
         mt5 = self._mt5

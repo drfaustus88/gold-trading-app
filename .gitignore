@@ -84,3 +84,4 @@ data/processed/
 *.db
 *.sqlite3
 secrets/
+data/daily_equity.json
