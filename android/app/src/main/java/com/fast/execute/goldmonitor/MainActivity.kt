@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -44,7 +46,7 @@ private fun GoldMonitorScreen() {
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = Background) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(20.dp),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
@@ -105,7 +107,6 @@ private fun GoldMonitorScreen() {
                     }
                 }
 
-                Spacer(Modifier.weight(1f))
                 Text("READ-ONLY MODE  •  ORDER EXECUTION DISABLED", modifier = Modifier.fillMaxWidth(), color = Green, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Text("No trades can be placed from this app.", modifier = Modifier.fillMaxWidth(), color = Muted, fontSize = 11.sp)
             }
