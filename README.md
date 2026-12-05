@@ -8,7 +8,7 @@ Professional Python gold trading research and risk management application.
 
 ## Project Progress
 
-**Overall Progress: 65% (working estimate)**
+**Overall Progress: 68% (working estimate)**
 
 | Phase | Status |
 |---|---|
@@ -18,20 +18,22 @@ Professional Python gold trading research and risk management application.
 | Backtesting | Existing milestone |
 | Risk management | Complete and tested |
 | Broker monitoring | Demo monitoring only |
-| Android monitor APK | Planned |
+| Android monitor APK | Build successful; Samsung A14 installation test pending |
 
 ## Remaining Work
 
 - Expand integration and failure-mode tests.
 - Review daily baseline timezone handling.
 - Complete end-to-end monitoring verification.
-- Build and test the Android companion application.
+- Install and verify the updated Android APK on a Samsung A14.
+- Connect the Android monitor to a secure, authenticated, read-only MT5 data bridge.
+- Publish the verified Android APK as a GitHub Release.
 
 ## Android Roadmap
 
 Read-only XAUUSDm monitoring, account equity, RSI signals, daily drawdown and MT5 connection status.
 
-**APK status: Not yet built or released.**
+**APK status: Debug APK build successful (5 Dec 2026).** The Android dashboard scrolling fix was committed on `feature/android-monitor-v1` (`75e8f8704e6872da9ef2ca166ad6c7d8343249d2`). The build artifact was generated successfully; device installation and public release are still pending.
 
 ## Safety
 
