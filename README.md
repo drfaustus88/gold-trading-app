@@ -20,7 +20,6 @@ Professional Python gold trading research and risk management application.
 | RSI demo execution | Automatic execution path added behind EXNESS_ENABLE_DEMO_TRADING; CI passing; real MT5 demo verification pending |
 | Trade graph | Local HTML chart uses recorded closed H1 candles and confirmed MT5 fills; private journal ignored by Git |
 | Android monitor APK | Build successful; Samsung A14 installation test pending |
-| Android monitor APK | Build successful; Samsung A14 installation test pending |
 
 ## Remaining Work
 
