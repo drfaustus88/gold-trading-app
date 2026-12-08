@@ -1,14 +1,14 @@
-﻿# Gold Trading App
+# Gold Trading App
 
 Professional Python gold trading research and risk management application.
 
 **Broker:** Exness MT5 demo.
 
-**Safety:** Dry-run only. Order submission is permanently hard-locked in the Exness broker adapter and covered by a regression test. Live trading is disabled.
+**Safety:** Automatic execution is opt-in and restricted in code to the approved Exness-MT5Trial9 demo account. Live trading is not supported. With the demo switch off, the runner remains dry-run.
 
 ## Project Progress
 
-**Overall Progress: 68% (working estimate)**
+**Overall Progress: 71% (working estimate; demo execution code and chart committed, live terminal verification pending)**
 
 | Phase | Status |
 |---|---|
@@ -17,12 +17,16 @@ Professional Python gold trading research and risk management application.
 | Strategy framework | Complete |
 | Backtesting | Existing milestone |
 | Risk management | Complete and tested |
-| Broker monitoring | Demo monitoring only; order submission permanently hard-locked and regression-tested |
+| RSI demo execution | Automatic execution path added behind EXNESS_ENABLE_DEMO_TRADING; CI passing; real MT5 demo verification pending |
+| Trade graph | Local HTML chart uses recorded closed H1 candles and confirmed MT5 fills; private journal ignored by Git |
+| Android monitor APK | Build successful; Samsung A14 installation test pending |
 | Android monitor APK | Build successful; Samsung A14 installation test pending |
 
 ## Remaining Work
 
-- Expand integration and failure-mode tests beyond the new broker order-lock regression test.
+- Test demo order submission against a fake MT5 interface and perform a supervised first run on the actual Exness demo terminal.
+- Verify order_check/order_send retcodes, stop/target placement, partial fills, duplicate-signal prevention, and broker rejections.
+- Validate the local HTML chart on Windows using real recorded MT5 bars and fills.
 - Review daily baseline timezone handling.
 - Complete end-to-end monitoring verification.
 - Install and verify the updated Android APK on a Samsung A14.
@@ -39,4 +43,7 @@ Read-only XAUUSDm monitoring, account equity, RSI signals, daily drawdown and MT
 
 - Never commit .env, broker credentials or private account records.
 - Keep daily equity records private.
-- Live trading remains disabled.
+- Live trading is not supported; EXNESS_ALLOW_LIVE=true is rejected.
+- Automatic demo execution is OFF by default. Only enable EXNESS_ENABLE_DEMO_TRADING=true on the approved Exness-MT5Trial9 demo terminal after verifying the account, daily baseline, symbol, and risk settings.
+- The runner limits risk to 0.75% per trade, daily drawdown to 3%, and open positions to one. These are software controls, not a guarantee against losses.
+- Private local files data/market_bars.jsonl, data/trade_events.jsonl, and data/live_trade_chart.html are gitignored.
