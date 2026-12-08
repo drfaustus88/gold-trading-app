@@ -4,7 +4,7 @@ Professional Python gold trading research and risk management application.
 
 **Broker:** Exness MT5 demo.
 
-**Safety:** Dry-run only. Order submission is locked. Live trading is disabled.
+**Safety:** Dry-run only. Order submission is permanently hard-locked in the Exness broker adapter and covered by a regression test. Live trading is disabled.
 
 ## Project Progress
 
@@ -17,12 +17,12 @@ Professional Python gold trading research and risk management application.
 | Strategy framework | Complete |
 | Backtesting | Existing milestone |
 | Risk management | Complete and tested |
-| Broker monitoring | Demo monitoring only |
+| Broker monitoring | Demo monitoring only; order submission permanently hard-locked and regression-tested |
 | Android monitor APK | Build successful; Samsung A14 installation test pending |
 
 ## Remaining Work
 
-- Expand integration and failure-mode tests.
+- Expand integration and failure-mode tests beyond the new broker order-lock regression test.
 - Review daily baseline timezone handling.
 - Complete end-to-end monitoring verification.
 - Install and verify the updated Android APK on a Samsung A14.
