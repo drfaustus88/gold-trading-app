@@ -146,6 +146,9 @@ class ExnessMT5Broker(Broker):
             if tick is None:
                 order.status = OrderStatus.REJECTED
                 return order
+            if order.side not in (Side.BUY, Side.SELL):
+                order.status = OrderStatus.REJECTED
+                return order
             is_buy = order.side == Side.BUY
             price = float(tick.ask if is_buy else tick.bid)
             stop = float(order.stop_price)
@@ -265,6 +268,10 @@ class ExnessMT5Broker(Broker):
             raise RuntimeError(
                 "Wrong MT5 server: expected " + self.config.server + ", got " + account.server + "."
             )
+
+        if int(getattr(account, "login", -1)) != self.config.login:
+            mt5.shutdown()
+            raise RuntimeError("Wrong MT5 login: connected account does not match configured login.")
 
         if account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO:
             mt5.shutdown()
