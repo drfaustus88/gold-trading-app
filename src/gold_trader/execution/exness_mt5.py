@@ -255,6 +255,8 @@ class ExnessMT5Broker(Broker):
                 continue
             if getattr(row, "symbol", None) != self.config.symbol:
                 continue
+            if int(getattr(row, "magic", -1)) != self.config.magic:
+                continue
             deal_type = getattr(row, "type", None)
             if deal_type == getattr(mt5, "DEAL_TYPE_SELL", 1):
                 closed_side = Side.BUY
