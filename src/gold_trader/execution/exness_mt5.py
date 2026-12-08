@@ -207,6 +207,7 @@ class ExnessMT5Broker(Broker):
             order.quantity = result_volume
             order.filled_at = datetime.now(timezone.utc)
             order.id = str(getattr(result, "order", "") or getattr(result, "deal", ""))
+            order.position_id = str(getattr(result, "position", "") or "")
             return order
         except (AttributeError, TypeError, ValueError, RuntimeError, OverflowError):
             order.status = OrderStatus.REJECTED
