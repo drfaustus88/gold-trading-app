@@ -168,6 +168,10 @@ class ExnessMT5Broker(Broker):
                 "type_time": mt5.ORDER_TIME_GTC,
                 "type_filling": self._filling(order.symbol),
             }
+            check = mt5.order_check(request)
+            if check is None or int(getattr(check, "retcode", -1)) != 0:
+                order.status = OrderStatus.REJECTED
+                return order
             result = mt5.order_send(request)
             if result is None:
                 order.status = OrderStatus.REJECTED
