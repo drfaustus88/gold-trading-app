@@ -2,7 +2,7 @@
 
 This only works on Windows, on the same machine where MT5 is installed
 and already able to log in. The official MetaTrader5 package talks to
-that terminal. It is not a website API. Order submission is permanently disabled.
+that terminal. Order submission is opt-in and restricted to the approved demo account.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ class ExnessConfig:
 
 
 class ExnessMT5Broker(Broker):
-    """Read market/account data; reject every order-submission request."""
+    """Read market/account data and support explicitly enabled demo-only orders."""
 
     def __init__(self, config: ExnessConfig) -> None:
         self.config = config
