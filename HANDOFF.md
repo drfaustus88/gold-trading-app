@@ -5,7 +5,7 @@ Repository: https://github.com/drfaustus88/gold-trading-app
 
 ## Start here
 
-Read this file and `README.md` before changing code. The README's 68% figure is a working estimate, not a measured completion metric.
+Read this file and `README.md` before changing code. The README's 71% figure is a working estimate, not a measured completion metric.
 
 ## Current repository state
 
@@ -32,8 +32,8 @@ Earlier safety-hardening commits on `main` (8 Dec 2026):
 
 - Default branch: `main`
 - Android implementation branch: `feature/android-monitor-v1`
-- Latest README progress update commit on `main`: `4f5b779f9751959600d5b764b5f7047fd7bf784d` (8 Dec 2026).
-  - Message: `Update project progress after successful Android APK build`
+- Latest README progress update commit on `main`: `d2f4c96` (automatic demo trading and chart status; subsequent duplicate-row cleanup follows).
+  - Message: `Document opt-in automatic demo trading and trade chart`
 - Android dashboard scroll fix commit on `feature/android-monitor-v1`:
   `75e8f8704e6872da9ef2ca166ad6c7d8343249d2`
   - Message: `Fix Android dashboard vertical scrolling on small screens`
@@ -91,6 +91,8 @@ The owner prefers concrete progress updates with a visible checklist/progress ba
 
 - Repository: https://github.com/drfaustus88/gold-trading-app
 - README: https://github.com/drfaustus88/gold-trading-app/blob/main/README.md
+- Trade chart renderer: https://github.com/drfaustus88/gold-trading-app/blob/main/scripts/render_trade_chart.py
+- Automatic demo runner: https://github.com/drfaustus88/gold-trading-app/blob/main/scripts/exness_auto.py
 - Android branch: https://github.com/drfaustus88/gold-trading-app/tree/feature/android-monitor-v1
 - Android Actions workflow: https://github.com/drfaustus88/gold-trading-app/actions/workflows/android-apk.yml
 - Scroll-fix commit: https://github.com/drfaustus88/gold-trading-app/commit/75e8f8704e6872da9ef2ca166ad6c7d8343249d2
