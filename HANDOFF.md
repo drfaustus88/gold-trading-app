@@ -5,7 +5,7 @@ Repository: https://github.com/drfaustus88/gold-trading-app
 
 ## Start here
 
-Read this file and `README.md` before changing code. The README's 71% figure is a working estimate, not a measured completion metric.
+Read this file and `README.md` before changing code. The README's 73% figure is a working estimate, not a measured completion metric.
 
 ## Current repository state
 
@@ -24,8 +24,11 @@ Earlier safety-hardening commits on `main` (8 Dec 2026):
 - `601dde9` — Remove unreachable Exness order-submission code.
 - `4b3f703` — Test that Exness order submission remains hard-locked.
 - The unreachable legacy `mt5.order_send()` block has been removed from `src/gold_trader/execution/exness_mt5.py`.
-- `place_order()` now only marks the requested order `REJECTED` and returns; it does not access an MT5 session or call the MT5 API.
-- New test: `tests/unit/test_exness_order_lock.py`, which verifies rejection without an MT5 connection.
+- The old unconditional order path was removed, then replaced with explicitly opt-in demo-only execution. Current `place_order()` rejects by default and verifies configured login, server, demo mode, symbol, side, volume, SL/TP, order_check, and fill details before accepting a fill.
+- Added fake-terminal order flow tests in `tests/unit/test_exness_demo_order_flow.py` for successful fills, wrong login, failed order_check, partial fills and invalid fill data.
+- Added `scripts/set_daily_baseline.py` and `tests/unit/test_daily_baseline.py`; the utility reads equity from the verified demo terminal, requires explicit typed confirmation, creates the daily file exclusively (never overwrites), and does not send orders.
+- Added persistent same-bar submission guard in `scripts/exness_auto.py` with private `data/signal_attempts.jsonl`; tests in `tests/unit/test_signal_attempt_guard.py` check restart duplicate prevention.
+- Startup connection now also verifies configured MT5 login; invalid order sides are rejected.
 - GitHub Actions CI passed for both safety commits: [broker cleanup run](https://github.com/drfaustus88/gold-trading-app/actions/runs/47965673784) and [order-lock regression test run](https://github.com/drfaustus88/gold-trading-app/actions/runs/47965699699).
 - These CI successes verify the configured automated test workflow; they do not replace physical Android testing or a fresh local Windows/MT5 integration test.
 
@@ -58,7 +61,7 @@ Target test device: Samsung Galaxy A14, Android 13. Physical installation and UI
 - To opt in on the owner's Windows host only, set `EXNESS_ENABLE_DEMO_TRADING=true` in the private `.env`. Do not add this setting to GitHub, workflows, Android, or deployment secrets.
 - Runner automatically submits an approved RSI signal only when the opt-in switch is enabled and all risk checks pass. Limits: 0.75% equity risk per trade, 3% daily drawdown stop, one open position, same-day manually maintained daily equity baseline.
 - Broker validates market order, XAUUSDm symbol, volume, correct-side stop-loss/take-profit, actual demo account, and MT5 order_check before order_send. Failed checks reject the order.
-- Chart/journal are local only: `data/market_bars.jsonl`, `data/trade_events.jsonl`, `data/live_trade_chart.html`. The graph plots closed H1 candle closes and markers for confirmed fills only; it is not tick-by-tick and does not yet show exit/P&L history. All these files must remain gitignored/private.
+- Chart/journal are local only: `data/market_bars.jsonl`, `data/trade_events.jsonl`, `data/signal_attempts.jsonl`, `data/daily_equity.json`, `data/live_trade_chart.html`. The graph plots closed H1 candle closes and markers for confirmed fills only; it is not tick-by-tick and does not yet show exit/P&L history. All these files must remain gitignored/private.
 - Do not put MT5 credentials, `.env`, or private account/equity records in the APK, repository, logs, or a public service.
 - CI does not prove broker integration or actual execution. Before first demo run, manually confirm the Exness terminal is logged into the intended demo account, confirm daily baseline date/equity, verify symbol and minimum volume, and supervise the initial run. Stop the runner if any account mismatch, unexpected order, or unexplained rejection occurs.
 
@@ -74,8 +77,9 @@ The daily equity baseline file `data/daily_equity.json` is private/local and ign
 
 ## Next work — in order
 
-1. Add fake-MT5 unit tests for order_check/order_send success, rejection, partial fill, wrong account, and invalid stop/target. Review MT5 retcode handling carefully.
-2. On the owner's Windows machine, keep demo switch OFF initially; run unit tests, confirm the terminal is the intended Exness-MT5Trial9 DEMO account, confirm the same-day daily baseline, and inspect symbol volume specs.
+1. Confirm latest CI for fake-MT5 order flow and duplicate-signal guard is green on Python 3.10/3.11/3.12. Tests use a fake MT5 interface and do not place orders.
+2. On the owner's Windows machine, keep demo switch OFF initially; run unit tests, confirm the terminal is the intended Exness-MT5Trial9 DEMO account and configured login, and inspect XAUUSDm volume specs.
+3. Run `python scripts/set_daily_baseline.py` from the repository root. It reads actual account equity, checks the configured login/server/demo mode/USD currency, displays the current equity and requires typing `CREATE DAILY BASELINE`. It refuses to overwrite `data/daily_equity.json`. Do not commit that file.
 3. Run the robot first in dry-run and inspect `data/live_trade_chart.html`. Only after owner verification, explicitly enable `EXNESS_ENABLE_DEMO_TRADING=true` locally and supervise the first demo session. No live-money switch exists.
 4. Improve trade lifecycle journaling (position close, exit price, realized P/L, stop/target markers) and optionally live tick sampling; current chart uses closed H1 candles and confirmed entry fills only.
 5. Reconcile the divergent Android branch with `main` carefully; inspect ancestry and file-level differences first, and do not merge blindly.
