@@ -19,6 +19,7 @@ def test_render_chart_marks_only_confirmed_fill_events(tmp_path):
     bars = tmp_path / "bars.jsonl"
     trades = tmp_path / "trades.jsonl"
     output = tmp_path / "chart.html"
+    snapshots = tmp_path / "account_snapshots.jsonl"
     bars.write_text(
         json.dumps({"timestamp": "2026-12-08T10:00:00+00:00", "close": 2600.0}) + "\n",
         encoding="utf-8",
@@ -39,6 +40,17 @@ def test_render_chart_marks_only_confirmed_fill_events(tmp_path):
         encoding="utf-8",
     )
 
+    snapshots.write_text(
+        json.dumps({
+            "event": "account_snapshot",
+            "timestamp": "2026-12-08T10:00:00+00:00",
+            "bar_timestamp": "2026-12-08T10:00:00+00:00",
+            "balance": 503.7,
+            "equity": 502.5,
+            "daily_drawdown_pct": 0.5,
+        }) + "\\n",
+        encoding="utf-8",
+    )
     render_chart(bars, trades, output)
     html = output.read_text(encoding="utf-8")
     assert "Confirmed fills" in html
@@ -46,3 +58,7 @@ def test_render_chart_marks_only_confirmed_fill_events(tmp_path):
     assert "SELL" not in html
     assert ">SL</text>" in html
     assert ">TP</text>" in html
+    assert "DEMO ACCOUNT EQUITY" in html
+    assert "DAILY DRAWDOWN" in html
+    assert "Latest balance: USD 503.70" in html
+    assert "Closed trades" in html
