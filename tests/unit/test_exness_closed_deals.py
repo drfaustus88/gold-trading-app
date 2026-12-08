@@ -61,7 +61,7 @@ def test_closed_deals_returns_net_pnl_and_original_position_id():
     assert deals[0]["deal_id"] == "1234"
     assert deals[0]["position_id"] == "555"
     assert deals[0]["side"] == Side.BUY.value
-    assert deals[0]["realized_pnl"] == 3.7
+    assert abs(deals[0]["realized_pnl"] - 3.7) < 1e-9
 
 
 def test_closed_deals_ignores_other_magic_and_non_closing_deals():
