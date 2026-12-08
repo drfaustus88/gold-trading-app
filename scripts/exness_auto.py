@@ -63,10 +63,26 @@ def append_jsonl(path: Path, record: dict) -> None:
         stream.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
 
 
-def record_closed_bars(bars, path: Path = Path("data/market_bars.jsonl")) -> None:
+def record_closed_bars(bars, path: Path = Path("data/market_bars.jsonl")) -> int:
+    """Append closed candles once, keyed by symbol and UTC timestamp."""
+    existing = set()
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict) and row.get("timestamp") and row.get("symbol"):
+                existing.add((str(row["symbol"]), str(row["timestamp"])))
+
+    added = 0
     for bar in bars:
+        timestamp = bar.timestamp.isoformat()
+        key = (str(bar.symbol), timestamp)
+        if key in existing:
+            continue
         append_jsonl(path, {
-            "timestamp": bar.timestamp.isoformat(),
+            "timestamp": timestamp,
             "open": float(bar.open),
             "high": float(bar.high),
             "low": float(bar.low),
@@ -74,6 +90,9 @@ def record_closed_bars(bars, path: Path = Path("data/market_bars.jsonl")) -> Non
             "volume": float(bar.volume),
             "symbol": bar.symbol,
         })
+        existing.add(key)
+        added += 1
+    return added
 
 
 def has_submission_attempt(bar_timestamp: str, path: Path = Path("data/signal_attempts.jsonl")) -> bool:
@@ -153,6 +172,7 @@ def main() -> None:
     strategy = RSIMeanReversion(symbol=broker.config.symbol)
     risk = RiskManager(max_risk_per_trade=0.0075, max_daily_drawdown=0.03, max_open_positions=1)
     last_bar = None
+    history_seeded = False
     demo_enabled = config.enable_demo_trading
     print("CONNECTED:", broker.config.server)
     print("SYMBOL:", broker.config.symbol)
@@ -174,7 +194,12 @@ def main() -> None:
                 time.sleep(20)
                 continue
             last_bar = stamp
-            record_closed_bars(closed[-1:])
+            if not history_seeded:
+                seeded = record_closed_bars(closed)
+                history_seeded = True
+                print("CHART HISTORY INITIALIZED: added", seeded, "closed H1 candles.")
+            else:
+                record_closed_bars(closed[-1:])
             record_account_snapshot(broker, stamp.isoformat())
             new_closes = record_closed_deals(broker)
             if new_closes:
