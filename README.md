@@ -8,7 +8,7 @@ Professional Python gold trading research and risk management application.
 
 ## Project Progress
 
-**Overall Progress: 73% (working estimate; guarded demo execution, chart, fake-MT5 tests and private baseline initializer committed; live terminal verification pending)**
+**Overall Progress: 76% (working estimate; trade lifecycle history, exit/P&L journal, account snapshots and equity/drawdown graph added; CI and live terminal verification pending)**
 
 | Phase | Status |
 |---|---|
@@ -18,16 +18,16 @@ Professional Python gold trading research and risk management application.
 | Backtesting | Existing milestone |
 | Risk management | Complete and tested |
 | RSI demo execution | Automatic execution path added behind EXNESS_ENABLE_DEMO_TRADING; CI passing; real MT5 demo verification pending |
-| Trade graph | Local HTML chart uses recorded closed H1 candles and confirmed MT5 fills; private journal ignored by Git |
+| Trade graph | Local HTML chart includes closed H1 candles, confirmed fills/exits, realized P/L, equity and daily-drawdown graphs; private journals ignored by Git |
 | Android monitor APK | Build successful; Samsung A14 installation test pending |
 
 ## Remaining Work
 
 - Run the expanded fake-MT5 tests and perform a supervised first run on the actual Exness demo terminal.
 - Verify order_check/order_send retcodes, stop/target placement, partial fills, duplicate-signal prevention, and broker rejections (unit tests added; terminal verification pending).
-- Validate the local HTML chart on Windows using real recorded MT5 bars and fills.
+- Validate the local HTML chart on Windows using real recorded MT5 bars, fills, closing deals and equity snapshots.
 - Review daily baseline timezone handling and run scripts/set_daily_baseline.py to initialize today's baseline from the verified MT5 demo equity.
-- Complete end-to-end monitoring verification.
+- Complete end-to-end monitoring verification, including MT5 closing deal history and account snapshot accuracy.
 - Install and verify the updated Android APK on a Samsung A14.
 - Connect the Android monitor to a secure, authenticated, read-only MT5 data bridge.
 - Publish the verified Android APK as a GitHub Release.
