@@ -48,7 +48,7 @@ def test_render_chart_marks_only_confirmed_fill_events(tmp_path):
             "balance": 503.7,
             "equity": 502.5,
             "daily_drawdown_pct": 0.5,
-        }) + "\\n",
+        }) + "\n",
         encoding="utf-8",
     )
     render_chart(bars, trades, output)
