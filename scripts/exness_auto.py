@@ -76,6 +76,20 @@ def record_closed_bars(bars, path: Path = Path("data/market_bars.jsonl")) -> Non
         })
 
 
+def has_submission_attempt(bar_timestamp: str, path: Path = Path("data/signal_attempts.jsonl")) -> bool:
+    """Return True when this candle already had an order-submission attempt."""
+    if not path.exists():
+        return False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if row.get("bar_timestamp") == bar_timestamp and row.get("event") == "submission_attempt":
+            return True
+    return False
+
+
 def main() -> None:
     load_dotenv()
     config = ExnessConfig.from_env()
@@ -157,6 +171,20 @@ def main() -> None:
                 time.sleep(20)
                 continue
 
+            bar_key = stamp.isoformat()
+            if has_submission_attempt(bar_key):
+                print("DUPLICATE BLOCKED: this RSI candle already had a submission attempt.")
+                time.sleep(20)
+                continue
+            # Persist intent before calling the broker. If the process crashes during
+            # submission, the same signal is not blindly submitted again after restart.
+            append_jsonl(Path("data/signal_attempts.jsonl"), {
+                "event": "submission_attempt",
+                "bar_timestamp": bar_key,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "side": signal.side.value,
+                "symbol": signal.symbol,
+            })
             order = Order(
                 id=f"rsi-{stamp.strftime('%Y%m%d%H%M%S')}",
                 symbol=broker.config.symbol,
