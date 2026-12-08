@@ -103,7 +103,10 @@ def render_chart(
                       for stamp, index in bar_times if stamp is not None]
         if not candidates:
             continue
-        _, index = min(candidates)
+        distance_seconds, index = min(candidates)
+        # Do not pin an old closing deal to an unrelated recent candle.
+        if distance_seconds > 72 * 60 * 60:
+            continue
         price = close.get("price")
         if not _finite(price):
             continue
