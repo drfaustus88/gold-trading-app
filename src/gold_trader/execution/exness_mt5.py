@@ -110,10 +110,15 @@ class ExnessMT5Broker(Broker):
         if order.symbol != self.config.symbol or order.symbol != "XAUUSDm":
             order.status = OrderStatus.REJECTED
             return order
-        if order.order_type.value != "market":
+        if getattr(order.order_type, "value", None) != "market":
             order.status = OrderStatus.REJECTED
             return order
-        if not math.isfinite(float(order.quantity)) or order.quantity <= 0:
+        try:
+            requested_quantity = float(order.quantity)
+        except (TypeError, ValueError, OverflowError):
+            order.status = OrderStatus.REJECTED
+            return order
+        if isinstance(order.quantity, bool) or not math.isfinite(requested_quantity) or requested_quantity <= 0:
             order.status = OrderStatus.REJECTED
             return order
         if order.stop_price is None or order.limit_price is None:
@@ -125,6 +130,7 @@ class ExnessMT5Broker(Broker):
         if (
             account is None
             or account.server != "Exness-MT5Trial9"
+            or int(getattr(account, "login", -1)) != self.config.login
             or account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO
         ):
             order.status = OrderStatus.REJECTED
@@ -132,8 +138,8 @@ class ExnessMT5Broker(Broker):
 
         try:
             self._prepare_symbol(order.symbol)
-            lots = self._lots_for(order.symbol, order.quantity)
-            if lots <= 0 or not math.isclose(lots, order.quantity, rel_tol=0, abs_tol=1e-9):
+            lots = self._lots_for(order.symbol, requested_quantity)
+            if lots <= 0 or not math.isclose(lots, requested_quantity, rel_tol=0, abs_tol=1e-9):
                 order.status = OrderStatus.REJECTED
                 return order
             tick = mt5.symbol_info_tick(order.symbol)
@@ -176,6 +182,17 @@ class ExnessMT5Broker(Broker):
             if result is None:
                 order.status = OrderStatus.REJECTED
                 return order
+            result_volume = float(getattr(result, "volume", 0.0))
+            result_price = float(getattr(result, "price", 0.0))
+            if (
+                not math.isfinite(result_volume)
+                or result_volume <= 0
+                or result_volume > lots
+                or not math.isfinite(result_price)
+                or result_price <= 0
+            ):
+                order.status = OrderStatus.REJECTED
+                return order
             if result.retcode == mt5.TRADE_RETCODE_DONE:
                 order.status = OrderStatus.FILLED
             elif result.retcode == getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", -1):
@@ -183,8 +200,8 @@ class ExnessMT5Broker(Broker):
             else:
                 order.status = OrderStatus.REJECTED
                 return order
-            order.filled_price = float(result.price)
-            order.quantity = float(getattr(result, "volume", order.quantity))
+            order.filled_price = result_price
+            order.quantity = result_volume
             order.filled_at = datetime.now(timezone.utc)
             order.id = str(getattr(result, "order", "") or getattr(result, "deal", ""))
             return order
