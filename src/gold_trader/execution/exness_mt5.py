@@ -235,6 +235,63 @@ class ExnessMT5Broker(Broker):
             )
         return positions
 
+    def get_closed_deals(self, since: datetime) -> list[dict]:
+        """Return confirmed closing deals from MT5 history; never submits orders."""
+        mt5 = self._mt5
+        if since.tzinfo is None:
+            raise ValueError("Deal-history start time must be timezone-aware.")
+        rows = mt5.history_deals_get(since, datetime.now(timezone.utc))
+        if rows is None:
+            raise RuntimeError(f"MT5 deal history unavailable: {mt5.last_error()}")
+
+        closing_entries = {
+            getattr(mt5, "DEAL_ENTRY_OUT", 1),
+            getattr(mt5, "DEAL_ENTRY_OUT_BY", 3),
+        }
+        deals = []
+        for row in rows:
+            if getattr(row, "entry", None) not in closing_entries:
+                continue
+            if getattr(row, "symbol", None) != self.config.symbol:
+                continue
+            deal_type = getattr(row, "type", None)
+            if deal_type == getattr(mt5, "DEAL_TYPE_SELL", 1):
+                closed_side = Side.BUY
+            elif deal_type == getattr(mt5, "DEAL_TYPE_BUY", 0):
+                closed_side = Side.SELL
+            else:
+                continue
+
+            timestamp = datetime.fromtimestamp(int(row.time), tz=timezone.utc)
+            components = (
+                float(getattr(row, "profit", 0.0)),
+                float(getattr(row, "commission", 0.0)),
+                float(getattr(row, "swap", 0.0)),
+                float(getattr(row, "fee", 0.0)),
+            )
+            if not all(math.isfinite(value) for value in components):
+                continue
+            price = float(getattr(row, "price", 0.0))
+            volume = float(getattr(row, "volume", 0.0))
+            if not math.isfinite(price) or price <= 0 or not math.isfinite(volume) or volume <= 0:
+                continue
+
+            deals.append({
+                "deal_id": str(getattr(row, "ticket", "")),
+                "position_id": str(getattr(row, "position_id", "")),
+                "timestamp": timestamp.isoformat(),
+                "symbol": row.symbol,
+                "side": closed_side.value,
+                "price": price,
+                "lots": volume,
+                "realized_pnl": sum(components),
+                "profit": components[0],
+                "commission": components[1],
+                "swap": components[2],
+                "fee": components[3],
+            })
+        return deals
+
     def get_balance(self) -> float:
         info = self._mt5.account_info()
         if info is None:
