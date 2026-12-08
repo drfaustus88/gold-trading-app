@@ -35,7 +35,7 @@ Earlier safety-hardening commits on `main` (8 Dec 2026):
 
 - Default branch: `main`
 - Android implementation branch: `feature/android-monitor-v1`
-- Latest README progress update commit on `main`: `d2f4c96` (automatic demo trading and chart status; subsequent duplicate-row cleanup follows).
+- Latest README progress update commit on `main`: `bfbb796` (73% estimate; fake-MT5 tests and private baseline initializer).
   - Message: `Document opt-in automatic demo trading and trade chart`
 - Android dashboard scroll fix commit on `feature/android-monitor-v1`:
   `75e8f8704e6872da9ef2ca166ad6c7d8343249d2`
