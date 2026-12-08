@@ -19,7 +19,11 @@ from gold_trader.core.models import Order, OrderStatus, OrderType, Side
 from gold_trader.execution.exness_mt5 import ExnessConfig, ExnessMT5Broker
 from gold_trader.risk.manager import RiskManager
 from gold_trader.strategies.rsi_mean_reversion import RSIMeanReversion
-from render_trade_chart import render_chart
+try:
+    from scripts.render_trade_chart import render_chart
+except ModuleNotFoundError:
+    # Supports direct execution: python scripts/exness_auto.py
+    from render_trade_chart import render_chart
 
 
 def load_daily_start_equity(path: Path = Path("data/daily_equity.json")) -> float:
