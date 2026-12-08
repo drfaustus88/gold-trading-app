@@ -28,6 +28,10 @@ def render_chart(
     trades = [row for row in _read_jsonl(trades_path) if row.get("event") == "fill"]
     width, height, pad = 1100, 560, 64
     values = [float(row["close"]) for row in bars if _finite(row.get("close"))]
+    for trade in trades:
+        for key in ("price", "stop_loss", "take_profit"):
+            if _finite(trade.get(key)):
+                values.append(float(trade[key]))
     low = min(values) if values else 0.0
     high = max(values) if values else 1.0
     if high <= low:
@@ -59,6 +63,21 @@ def render_chart(
             f'<circle cx="{x:.1f}" cy="{y:.1f}" r="7" fill="#16a34a" stroke="#ffffff" stroke-width="2" />'
             f'<text x="{x + 10:.1f}" y="{y - 10:.1f}" fill="#e5e7eb" font-size="13">{label}</text>'
         )
+    levels = []
+    for trade in trades:
+        index = index_by_stamp.get(str(trade.get("bar_timestamp")))
+        if index is None:
+            continue
+        for key, label, stroke in (
+            ("stop_loss", "SL", "#f97316"),
+            ("take_profit", "TP", "#22c55e"),
+        ):
+            if _finite(trade.get(key)):
+                y = point(index, float(trade[key]))[1]
+                levels.append(
+                    f'<line x1="{pad}" y1="{y:.1f}" x2="{width-pad}" y2="{y:.1f}" stroke="{stroke}" stroke-dasharray="7 5" opacity="0.8" />'
+                    f'<text x="{width-pad-28}" y="{y-5:.1f}" fill="{stroke}" font-size="12">{label}</text>'
+                )
     latest = "No market data recorded yet. Start the Exness monitor on the Windows MT5 machine."
     if bars:
         latest = f"Latest closed candle: {html.escape(str(bars[-1].get('timestamp', 'unknown')))} | close {float(bars[-1]['close']):.3f}"
@@ -83,6 +102,7 @@ def render_chart(
         f'<text x="{pad}" y="{height-18}" fill="#9ca3af" font-size="13">{low:.3f}</text>'
         f'<text x="{width-pad-90}" y="{height-18}" fill="#9ca3af" font-size="13">{high:.3f}</text>'
         f'<polyline points="{polyline}" fill="none" stroke="#38bdf8" stroke-width="2.5" />'
+        + "".join(levels)
         + "".join(markers)
         + "</svg>"
     )
