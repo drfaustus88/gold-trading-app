@@ -1,6 +1,6 @@
 # Gold Trading App — AI Handoff
 
-Last updated: 2026-12-08
+Last updated: 2026-12-08 (automatic demo runner and chart)
 Repository: https://github.com/drfaustus88/gold-trading-app
 
 ## Start here
@@ -9,7 +9,18 @@ Read this file and `README.md` before changing code. The README's 68% figure is 
 
 ## Current repository state
 
-Latest safety commits on `main` (8 Dec 2026):
+Latest implementation commits on `main` (8 Dec 2026):
+- `42a77ab` — Add opt-in Exness demo-only order execution.
+- `7213447` — Validate demo orders with MT5 order_check.
+- `c373804` — Connect RSI runner to guarded automatic demo execution and journal.
+- `38b8ab4` — Add local chart for real demo fills and market bars.
+- `4b418d4` — Refresh trade chart from live demo market and fill journal.
+- `a5a682e` — Record actual confirmed demo fill volume.
+- `9530726` — Ignore private demo trade journals and rendered chart.
+- `01ddb06` — Add trade journal/chart tests (this commit's first CI run failed on import; fixed in `21ab91f`).
+- `21ab91f` — Make chart import work in tests and direct runner execution; latest CI run passed all Python 3.10/3.11/3.12 test jobs.
+
+Earlier safety-hardening commits on `main` (8 Dec 2026):
 - `601dde9` — Remove unreachable Exness order-submission code.
 - `4b3f703` — Test that Exness order submission remains hard-locked.
 - The unreachable legacy `mt5.order_send()` block has been removed from `src/gold_trader/execution/exness_mt5.py`.
@@ -41,13 +52,15 @@ Target test device: Samsung Galaxy A14, Android 13. Physical installation and UI
 
 ## Trading safety — mandatory
 
-- Keep the project read-only / dry-run by default.
-- Exness account target is the demo server `Exness-MT5Trial9`, symbol `XAUUSDm`.
-- `EXNESS_ALLOW_LIVE=false`.
-- The Python runner `scripts/exness_auto.py` is a read-only signal monitor with fail-closed checks and no order-submission pathway.
-- `ExnessMT5Broker.place_order()` is hard-locked to reject orders; unreachable legacy order-sending code was removed on 8 Dec 2026 and a regression test was added.
-- Never add order placement, automatic execution, or a live-trading switch as part of Android work.
-- Never put MT5 credentials, `.env`, or private account/equity records in the APK, repository, logs, or a public service.
+- Demo automatic execution is OFF by default. Keep it OFF until the owner intentionally enables it on their own Windows MT5 machine.
+- Approved target is Exness demo server `Exness-MT5Trial9`, symbol `XAUUSDm`; broker code also verifies the actual connected account's server and DEMO trade mode before order submission.
+- `EXNESS_ALLOW_LIVE=true` is explicitly rejected; live trading is unsupported.
+- To opt in on the owner's Windows host only, set `EXNESS_ENABLE_DEMO_TRADING=true` in the private `.env`. Do not add this setting to GitHub, workflows, Android, or deployment secrets.
+- Runner automatically submits an approved RSI signal only when the opt-in switch is enabled and all risk checks pass. Limits: 0.75% equity risk per trade, 3% daily drawdown stop, one open position, same-day manually maintained daily equity baseline.
+- Broker validates market order, XAUUSDm symbol, volume, correct-side stop-loss/take-profit, actual demo account, and MT5 order_check before order_send. Failed checks reject the order.
+- Chart/journal are local only: `data/market_bars.jsonl`, `data/trade_events.jsonl`, `data/live_trade_chart.html`. The graph plots closed H1 candle closes and markers for confirmed fills only; it is not tick-by-tick and does not yet show exit/P&L history. All these files must remain gitignored/private.
+- Do not put MT5 credentials, `.env`, or private account/equity records in the APK, repository, logs, or a public service.
+- CI does not prove broker integration or actual execution. Before first demo run, manually confirm the Exness terminal is logged into the intended demo account, confirm daily baseline date/equity, verify symbol and minimum volume, and supervise the initial run. Stop the runner if any account mismatch, unexpected order, or unexplained rejection occurs.
 
 Any future phone data connection must be a separately designed, authenticated, encrypted, **read-only** bridge. A sensible design is a local Windows Python service reading MT5 data and exposing only explicitly allowlisted read endpoints; do not expose the terminal or credentials directly to the internet. Threat-model and approve the design before implementation.
 
@@ -61,13 +74,14 @@ The daily equity baseline file `data/daily_equity.json` is private/local and ign
 
 ## Next work — in order
 
-1. Re-check current GitHub branch heads, workflow run, artifact availability/expiry, and release state before acting; do not infer a release from a successful Actions run.
-2. Reconcile the divergent Android branch with `main` carefully; inspect ancestry and file-level differences first, and do not merge blindly.
-3. Have the user install the latest Android debug APK on the Samsung A14 when practical; verify scrolling and capture remaining UI defects. A successful CI build is not proof of device installation/runtime success.
-4. Inspect the Android app's current networking, permissions, and UI state before designing integration. The earlier inspection found no configured backend/API client and no Android internet permission.
-5. Design a secure, authenticated, read-only MT5 data bridge. Keep all broker credentials on the Windows MT5 host. Expose only required market/account/indicator/status fields; no order endpoints.
-6. Add tests for bridge authentication, authorization, stale data, disconnection, timeouts, and fail-closed behavior; add Android loading/error/offline states.
-7. Build and test again. Only then prepare a properly signed, versioned public APK release. Clearly distinguish debug artifacts from signed release APKs.
+1. Add fake-MT5 unit tests for order_check/order_send success, rejection, partial fill, wrong account, and invalid stop/target. Review MT5 retcode handling carefully.
+2. On the owner's Windows machine, keep demo switch OFF initially; run unit tests, confirm the terminal is the intended Exness-MT5Trial9 DEMO account, confirm the same-day daily baseline, and inspect symbol volume specs.
+3. Run the robot first in dry-run and inspect `data/live_trade_chart.html`. Only after owner verification, explicitly enable `EXNESS_ENABLE_DEMO_TRADING=true` locally and supervise the first demo session. No live-money switch exists.
+4. Improve trade lifecycle journaling (position close, exit price, realized P/L, stop/target markers) and optionally live tick sampling; current chart uses closed H1 candles and confirmed entry fills only.
+5. Reconcile the divergent Android branch with `main` carefully; inspect ancestry and file-level differences first, and do not merge blindly.
+6. Install the latest Android debug APK on the Samsung A14 and verify scrolling/runtime. The Android app remains offline/read-only and is not connected to the demo robot.
+7. Design a separate secure authenticated read-only bridge for the Android dashboard. Never expose order placement through the phone app.
+8. Build and test again; only then prepare a signed, versioned public APK release.
 
 ## Working with the owner
 
