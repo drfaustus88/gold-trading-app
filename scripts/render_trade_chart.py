@@ -38,6 +38,9 @@ def render_chart(
         for key in ("price", "stop_loss", "take_profit"):
             if _finite(trade.get(key)):
                 values.append(float(trade[key]))
+    for close in closes:
+        if _finite(close.get("price")):
+            values.append(float(close["price"]))
     low = min(values) if values else 0.0
     high = max(values) if values else 1.0
     if high <= low:
@@ -134,6 +137,39 @@ def render_chart(
             f'<polyline points="{" ".join(epoints)}" fill="none" stroke="#fbbf24" stroke-width="2.5" />'
             f'</svg>'
         )
+    drawdown_svg = ""
+    account_summary = "No account snapshots recorded yet."
+    if snapshots:
+        latest_snapshot = snapshots[-1]
+        current_dd = latest_snapshot.get("daily_drawdown_pct")
+        dd_text = f"{float(current_dd):.2f}%" if _finite(current_dd) else "baseline unavailable"
+        account_summary = (
+            f"Latest balance: USD {float(latest_snapshot['balance']):.2f} | "
+            f"Equity: USD {float(latest_snapshot['equity']):.2f} | "
+            f"Daily drawdown: {dd_text}"
+        )
+        valid_dd = [row for row in snapshots if _finite(row.get("daily_drawdown_pct"))]
+        if valid_dd:
+            dw, dh, dp = 1100, 240, 64
+            dd_values = [float(row["daily_drawdown_pct"]) for row in valid_dd[-240:]]
+            dlo, dhi = min(0.0, min(dd_values)), max(dd_values)
+            if dhi <= dlo:
+                dhi = dlo + 1.0
+            dpoints = []
+            selected_dd = valid_dd[-240:]
+            for i, row in enumerate(selected_dd):
+                x = dp + (i / max(1, len(selected_dd)-1)) * (dw - 2*dp)
+                y = dp + ((dhi - float(row["daily_drawdown_pct"])) / (dhi - dlo)) * (dh - 2*dp)
+                dpoints.append(f"{x:.1f},{y:.1f}")
+            drawdown_svg = (
+                f'<svg viewBox="0 0 {dw} {dh}" role="img" aria-label="Daily drawdown history">'
+                f'<rect width="{dw}" height="{dh}" fill="#111827" />'
+                f'<text x="{dp}" y="30" fill="#e5e7eb" font-size="18">DAILY DRAWDOWN (%)</text>'
+                f'<text x="{dp}" y="{dh-16}" fill="#9ca3af" font-size="13">{dlo:.2f}%</text>'
+                f'<text x="{dw-dp-70}" y="{dh-16}" fill="#9ca3af" font-size="13">{dhi:.2f}%</text>'
+                f'<polyline points="{" ".join(dpoints)}" fill="none" stroke="#fb7185" stroke-width="2.5" />'
+                f'</svg>'
+            )
     latest = "No market data recorded yet. Start the Exness monitor on the Windows MT5 machine."
     if bars:
         latest = f"Latest closed candle: {html.escape(str(bars[-1].get('timestamp', 'unknown')))} | close {float(bars[-1]['close']):.3f}"
@@ -187,7 +223,7 @@ table{{width:100%;border-collapse:collapse;margin-top:18px}}td,th{{padding:10px;
 .note{{color:#9ca3af}}h1{{font-size:24px}}</style></head>
 <body><main><h1>Gold Trading Monitor — DEMO</h1>
 <p class="note">Read-only chart view. Green markers are confirmed MT5 fills, not signals or simulated orders. Refreshes every 20 seconds.</p>
-{svg}<p>{latest}</p>{equity_svg}<h2>Confirmed fills</h2>
+{svg}<p>{latest}</p><p class="note">{account_summary}</p>{equity_svg}{drawdown_svg}<h2>Confirmed fills</h2>
 <table><thead><tr><th>Time</th><th>Side</th><th>Status</th><th>Fill price</th><th>Lots</th></tr></thead>
 <tbody>{table}</tbody></table>
 <h2>Closed trades</h2><p class="note">Net realized P/L from MT5 closing deals: USD {net_realized:+.2f} (includes recorded profit, commission, swap and fees).</p>
