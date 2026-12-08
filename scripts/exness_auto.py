@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -20,6 +19,7 @@ from gold_trader.core.models import Order, OrderStatus, OrderType, Side
 from gold_trader.execution.exness_mt5 import ExnessConfig, ExnessMT5Broker
 from gold_trader.risk.manager import RiskManager
 from gold_trader.strategies.rsi_mean_reversion import RSIMeanReversion
+from render_trade_chart import render_chart
 
 
 def load_daily_start_equity(path: Path = Path("data/daily_equity.json")) -> float:
@@ -56,7 +56,7 @@ def append_jsonl(path: Path, record: dict) -> None:
     """Append one JSON record to a private local journal."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\\n")
+        stream.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
 
 
 def record_closed_bars(bars, path: Path = Path("data/market_bars.jsonl")) -> None:
@@ -101,6 +101,7 @@ def main() -> None:
                 continue
             last_bar = stamp
             record_closed_bars(closed[-1:])
+            render_chart()
             positions = broker.get_positions()
             signal = strategy.generate_signal(closed)
             if signal is None:
@@ -181,6 +182,7 @@ def main() -> None:
                 })
                 print("MT5 CONFIRMED", result.status.value, "order:", result.id,
                       "fill:", result.filled_price, "lots:", result.quantity)
+                render_chart()
             else:
                 append_jsonl(Path("data/trade_events.jsonl"), {
                     "event": "rejected",
