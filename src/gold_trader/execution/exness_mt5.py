@@ -24,7 +24,7 @@ class ExnessConfig:
     server: str
     symbol: str = "XAUUSD"
     terminal_path: str = ""
-    allow_live: bool = False
+    enable_demo_trading: bool = False
     magic: int = 88001
     deviation_points: int = 30
 
@@ -38,13 +38,16 @@ class ExnessConfig:
                 "Set EXNESS_MT5_LOGIN, EXNESS_MT5_PASSWORD and EXNESS_MT5_SERVER."
             )
         allow_live = os.environ.get("EXNESS_ALLOW_LIVE", "").strip().lower() in {
-            "1",
-            "true",
-            "yes",
+            "1", "true", "yes",
         }
-        if "Real" in server and not allow_live:
+        if allow_live:
+            raise RuntimeError("Live trading is not supported by this application.")
+        enable_demo_trading = os.environ.get("EXNESS_ENABLE_DEMO_TRADING", "").strip().lower() in {
+            "1", "true", "yes",
+        }
+        if enable_demo_trading and server != "Exness-MT5Trial9":
             raise RuntimeError(
-                "Server looks live. Trial first, or set EXNESS_ALLOW_LIVE=true on purpose."
+                "Demo execution is restricted to the approved Exness-MT5Trial9 server."
             )
         return cls(
             login=int(login),
@@ -52,7 +55,7 @@ class ExnessConfig:
             server=server,
             symbol=os.environ.get("EXNESS_MT5_SYMBOL", "XAUUSD").strip() or "XAUUSD",
             terminal_path=os.environ.get("EXNESS_MT5_PATH", "").strip(),
-            allow_live=allow_live,
+            enable_demo_trading=enable_demo_trading,
         )
 
 
@@ -85,10 +88,104 @@ class ExnessMT5Broker(Broker):
             )
         return bars
 
+    def get_tick(self) -> tuple[float, float]:
+        """Return the current (bid, ask) for the configured symbol."""
+        self._prepare_symbol(self.config.symbol)
+        tick = self._mt5.symbol_info_tick(self.config.symbol)
+        if tick is None:
+            raise RuntimeError("MT5 did not return a current market tick.")
+        bid, ask = float(tick.bid), float(tick.ask)
+        if not all(math.isfinite(value) and value > 0 for value in (bid, ask)) or ask < bid:
+            raise RuntimeError("MT5 returned an invalid bid/ask quote.")
+        return bid, ask
+
     def place_order(self, order: Order) -> Order:
-        """Reject order requests without accessing the MT5 API."""
-        order.status = OrderStatus.REJECTED
-        return order
+        """Submit a market order only to the explicitly enabled demo account."""
+        if not self.config.enable_demo_trading:
+            order.status = OrderStatus.REJECTED
+            return order
+        if self.config.server != "Exness-MT5Trial9":
+            order.status = OrderStatus.REJECTED
+            return order
+        if order.symbol != self.config.symbol or order.symbol != "XAUUSDm":
+            order.status = OrderStatus.REJECTED
+            return order
+        if order.order_type.value != "market":
+            order.status = OrderStatus.REJECTED
+            return order
+        if not math.isfinite(float(order.quantity)) or order.quantity <= 0:
+            order.status = OrderStatus.REJECTED
+            return order
+        if order.stop_price is None or order.limit_price is None:
+            order.status = OrderStatus.REJECTED
+            return order
+
+        mt5 = self._mt5
+        account = mt5.account_info()
+        if (
+            account is None
+            or account.server != "Exness-MT5Trial9"
+            or account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO
+        ):
+            order.status = OrderStatus.REJECTED
+            return order
+
+        try:
+            self._prepare_symbol(order.symbol)
+            lots = self._lots_for(order.symbol, order.quantity)
+            if lots <= 0 or not math.isclose(lots, order.quantity, rel_tol=0, abs_tol=1e-9):
+                order.status = OrderStatus.REJECTED
+                return order
+            tick = mt5.symbol_info_tick(order.symbol)
+            if tick is None:
+                order.status = OrderStatus.REJECTED
+                return order
+            is_buy = order.side == Side.BUY
+            price = float(tick.ask if is_buy else tick.bid)
+            stop = float(order.stop_price)
+            target = float(order.limit_price)
+            if not all(math.isfinite(value) and value > 0 for value in (price, stop, target)):
+                order.status = OrderStatus.REJECTED
+                return order
+            if is_buy and not (stop < price < target):
+                order.status = OrderStatus.REJECTED
+                return order
+            if not is_buy and not (target < price < stop):
+                order.status = OrderStatus.REJECTED
+                return order
+
+            request = {
+                "action": mt5.TRADE_ACTION_DEAL,
+                "symbol": order.symbol,
+                "volume": lots,
+                "type": mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL,
+                "price": price,
+                "sl": stop,
+                "tp": target,
+                "deviation": self.config.deviation_points,
+                "magic": self.config.magic,
+                "comment": "gold-demo-robot",
+                "type_time": mt5.ORDER_TIME_GTC,
+                "type_filling": self._filling(order.symbol),
+            }
+            result = mt5.order_send(request)
+            if result is None:
+                order.status = OrderStatus.REJECTED
+                return order
+            if result.retcode == mt5.TRADE_RETCODE_DONE:
+                order.status = OrderStatus.FILLED
+            elif result.retcode == getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", -1):
+                order.status = OrderStatus.PARTIALLY_FILLED
+            else:
+                order.status = OrderStatus.REJECTED
+                return order
+            order.filled_price = float(result.price)
+            order.filled_at = datetime.now(timezone.utc)
+            order.id = str(getattr(result, "order", "") or getattr(result, "deal", ""))
+            return order
+        except (AttributeError, TypeError, ValueError, RuntimeError, OverflowError):
+            order.status = OrderStatus.REJECTED
+            return order
 
     def cancel_order(self, order_id: str) -> bool:
         return False
