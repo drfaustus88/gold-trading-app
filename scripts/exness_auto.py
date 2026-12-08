@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -90,6 +90,62 @@ def has_submission_attempt(bar_timestamp: str, path: Path = Path("data/signal_at
     return False
 
 
+def record_closed_deals(broker, path: Path = Path("data/trade_events.jsonl")) -> int:
+    """Journal new confirmed MT5 closing deals exactly once by deal ticket."""
+    existing = set()
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if row.get("event") == "close" and row.get("deal_id"):
+                existing.add(str(row["deal_id"]))
+
+    deals = broker.get_closed_deals(datetime.now(timezone.utc) - timedelta(days=30))
+    added = 0
+    for deal in deals:
+        deal_id = str(deal.get("deal_id", ""))
+        if not deal_id or deal_id in existing:
+            continue
+        append_jsonl(path, {"event": "close", **deal})
+        existing.add(deal_id)
+        added += 1
+    return added
+
+
+def record_account_snapshot(broker, bar_timestamp: str,
+                            path: Path = Path("data/account_snapshots.jsonl")) -> None:
+    """Store account balance/equity once per closed candle; never place orders."""
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if row.get("bar_timestamp") == bar_timestamp:
+                return
+    balance = float(broker.get_balance())
+    equity = float(broker.get_equity())
+    if not all(math.isfinite(value) and value >= 0 for value in (balance, equity)):
+        raise RuntimeError("MT5 returned invalid balance/equity; snapshot skipped.")
+    drawdown_pct = None
+    try:
+        baseline = load_daily_start_equity()
+        drawdown_pct = max(0.0, (baseline - equity) / baseline * 100.0)
+    except RuntimeError:
+        # No baseline is permitted in dry-run mode; execution still fails closed later.
+        pass
+    append_jsonl(path, {
+        "event": "account_snapshot",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "bar_timestamp": bar_timestamp,
+        "balance": balance,
+        "equity": equity,
+        "daily_drawdown_pct": drawdown_pct,
+    })
+
+
 def main() -> None:
     load_dotenv()
     config = ExnessConfig.from_env()
@@ -119,6 +175,10 @@ def main() -> None:
                 continue
             last_bar = stamp
             record_closed_bars(closed[-1:])
+            record_account_snapshot(broker, stamp.isoformat())
+            new_closes = record_closed_deals(broker)
+            if new_closes:
+                print("MT5 closing deals journaled:", new_closes)
             render_chart()
             positions = broker.get_positions()
             signal = strategy.generate_signal(closed)
@@ -203,6 +263,7 @@ def main() -> None:
                     "timestamp": event_time,
                     "bar_timestamp": stamp.isoformat(),
                     "order_id": result.id,
+                    "position_id": str(getattr(result, "position_id", "")),
                     "symbol": result.symbol,
                     "side": result.side.value,
                     "status": result.status.value,
