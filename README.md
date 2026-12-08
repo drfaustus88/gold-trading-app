@@ -8,7 +8,7 @@ Professional Python gold trading research and risk management application.
 
 ## Project Progress
 
-**Overall Progress: 71% (working estimate; demo execution code and chart committed, live terminal verification pending)**
+**Overall Progress: 73% (working estimate; guarded demo execution, chart, fake-MT5 tests and private baseline initializer committed; live terminal verification pending)**
 
 | Phase | Status |
 |---|---|
@@ -23,10 +23,10 @@ Professional Python gold trading research and risk management application.
 
 ## Remaining Work
 
-- Test demo order submission against a fake MT5 interface and perform a supervised first run on the actual Exness demo terminal.
-- Verify order_check/order_send retcodes, stop/target placement, partial fills, duplicate-signal prevention, and broker rejections.
+- Run the expanded fake-MT5 tests and perform a supervised first run on the actual Exness demo terminal.
+- Verify order_check/order_send retcodes, stop/target placement, partial fills, duplicate-signal prevention, and broker rejections (unit tests added; terminal verification pending).
 - Validate the local HTML chart on Windows using real recorded MT5 bars and fills.
-- Review daily baseline timezone handling.
+- Review daily baseline timezone handling and run scripts/set_daily_baseline.py to initialize today's baseline from the verified MT5 demo equity.
 - Complete end-to-end monitoring verification.
 - Install and verify the updated Android APK on a Samsung A14.
 - Connect the Android monitor to a secure, authenticated, read-only MT5 data bridge.
