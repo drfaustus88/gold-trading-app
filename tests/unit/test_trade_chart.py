@@ -31,6 +31,8 @@ def test_render_chart_marks_only_confirmed_fill_events(tmp_path):
             "side": "buy",
             "status": "filled",
             "price": 2600.2,
+            "stop_loss": 2590.0,
+            "take_profit": 2620.0,
             "lots": 0.01,
         }) + "\n"
         + json.dumps({"event": "rejected", "side": "sell", "price": 2590.0}) + "\n",
@@ -42,3 +44,5 @@ def test_render_chart_marks_only_confirmed_fill_events(tmp_path):
     assert "Confirmed fills" in html
     assert "BUY" in html
     assert "SELL" not in html
+    assert ">SL</text>" in html
+    assert ">TP</text>" in html
