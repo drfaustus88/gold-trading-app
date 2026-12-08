@@ -88,3 +88,6 @@ data/daily_equity.json
 # Private local demo-trading data and rendered dashboard
 data/*.jsonl
 data/live_trade_chart.html
+
+# All private runtime data and generated dashboards
+data/
