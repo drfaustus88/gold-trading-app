@@ -85,3 +85,6 @@ data/processed/
 *.sqlite3
 secrets/
 data/daily_equity.json
+# Private local demo-trading data and rendered dashboard
+data/*.jsonl
+data/live_trade_chart.html
