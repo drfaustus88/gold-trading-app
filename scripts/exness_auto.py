@@ -1,36 +1,35 @@
-"""Read-only Exness XAUUSDm signal monitor with fail-closed risk checks.
+"""Exness XAUUSDm RSI monitor with strictly opt-in demo execution.
 
-This runner is permanently dry-run. It contains no order-submission pathway.
+Demo orders require EXNESS_ENABLE_DEMO_TRADING=true and are restricted by
+ExnessConfig to the approved Exness-MT5Trial9 demo account. Live trading is
+not supported. Missing risk data or any failed check blocks execution.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-from gold_trader.core.models import Side
+from gold_trader.core.models import Order, OrderStatus, OrderType, Side
 from gold_trader.execution.exness_mt5 import ExnessConfig, ExnessMT5Broker
 from gold_trader.risk.manager import RiskManager
 from gold_trader.strategies.rsi_mean_reversion import RSIMeanReversion
 
 
 def load_daily_start_equity(path: Path = Path("data/daily_equity.json")) -> float:
-    """Read an explicitly recorded baseline; never create or reset one."""
+    """Read an explicitly recorded baseline; never create or reset it."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError("Daily equity baseline is missing or unreadable.") from exc
-
-    if not isinstance(data, dict):
-        raise RuntimeError("Daily equity baseline has an invalid format.")
-    if data.get("date") != date.today().isoformat():
-        raise RuntimeError("Daily equity baseline is not dated for today.")
-
+    if not isinstance(data, dict) or data.get("date") != date.today().isoformat():
+        raise RuntimeError("Daily equity baseline is missing, invalid, or not dated for today.")
     value = data.get("equity")
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise RuntimeError("Daily starting equity must be a number.")
@@ -45,7 +44,6 @@ def stop_and_target(side: Side, price: float, bars) -> tuple[float, float]:
         raise ValueError("Cannot calculate stop and target from invalid market data.")
     if not all(math.isfinite(value) and value >= 0 for value in ranges):
         raise ValueError("Market data contains an invalid candle range.")
-
     width = max(sum(ranges) / len(ranges), price * 0.0015)
     if side == Side.BUY:
         return price - width * 1.6, price + width * 3.2
@@ -54,108 +52,153 @@ def stop_and_target(side: Side, price: float, bars) -> tuple[float, float]:
     raise ValueError("Unsupported signal side.")
 
 
+def append_jsonl(path: Path, record: dict) -> None:
+    """Append one JSON record to a private local journal."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\\n")
+
+
+def record_closed_bars(bars, path: Path = Path("data/market_bars.jsonl")) -> None:
+    for bar in bars:
+        append_jsonl(path, {
+            "timestamp": bar.timestamp.isoformat(),
+            "open": float(bar.open),
+            "high": float(bar.high),
+            "low": float(bar.low),
+            "close": float(bar.close),
+            "volume": float(bar.volume),
+            "symbol": bar.symbol,
+        })
+
+
 def main() -> None:
     load_dotenv()
-    broker = ExnessMT5Broker(ExnessConfig.from_env())
+    config = ExnessConfig.from_env()
+    broker = ExnessMT5Broker(config)
     strategy = RSIMeanReversion(symbol=broker.config.symbol)
-    risk = RiskManager(
-        max_risk_per_trade=0.0075,
-        max_daily_drawdown=0.03,
-        max_open_positions=1,
-    )
+    risk = RiskManager(max_risk_per_trade=0.0075, max_daily_drawdown=0.03, max_open_positions=1)
     last_bar = None
-
+    demo_enabled = config.enable_demo_trading
     print("CONNECTED:", broker.config.server)
     print("SYMBOL:", broker.config.symbol)
-    print("MODE: PERMANENT DRY-RUN — NO ORDERS CAN BE SENT")
+    print("MODE:", "AUTOMATIC DEMO EXECUTION" if demo_enabled else "SIGNAL MONITOR / DRY-RUN")
+    if demo_enabled:
+        print("DEMO SAFETY: verified demo account only; max risk 0.75%; max positions 1; daily drawdown stop 3%.")
 
     while True:
-        bars = broker.copy_bars(200)
-        closed = bars[:-1]
-        if not closed:
-            print("No closed market bars available.")
-            time.sleep(20)
-            continue
-
-        stamp = closed[-1].timestamp
-        if stamp == last_bar:
-            time.sleep(20)
-            continue
-        last_bar = stamp
-
-        positions = broker.get_positions()
-        signal = strategy.generate_signal(closed)
-
-        if signal is None:
-            print(stamp.isoformat(), "no signal")
-            time.sleep(20)
-            continue
-        if positions:
-            print(stamp.isoformat(), "risk blocked: account already has an open position")
-            time.sleep(20)
-            continue
-        if signal.symbol != broker.config.symbol:
-            print("RISK BLOCKED: signal symbol does not match configured symbol.")
-            time.sleep(20)
-            continue
-
         try:
+            bars = broker.copy_bars(200)
+            closed = bars[:-1]
+            if not closed:
+                print("No closed market bars available.")
+                time.sleep(20)
+                continue
+
+            stamp = closed[-1].timestamp
+            if stamp == last_bar:
+                time.sleep(20)
+                continue
+            last_bar = stamp
+            record_closed_bars(closed[-1:])
+            positions = broker.get_positions()
+            signal = strategy.generate_signal(closed)
+            if signal is None:
+                print(stamp.isoformat(), "no RSI signal")
+                time.sleep(20)
+                continue
+            if positions:
+                print(stamp.isoformat(), "risk blocked: an account position is already open")
+                time.sleep(20)
+                continue
+            if signal.symbol != broker.config.symbol:
+                print("RISK BLOCKED: signal symbol does not match configured symbol.")
+                time.sleep(20)
+                continue
+
             baseline = load_daily_start_equity()
             equity = broker.get_equity()
-            entry_price = float(closed[-1].close)
+            bid, ask = broker.get_tick()
+            entry_price = ask if signal.side == Side.BUY else bid
             stop, target = stop_and_target(signal.side, entry_price, closed)
-            signal.stop_loss = stop
-            signal.take_profit = target
-
-            if not risk.approve_signal(
-                signal,
-                len(positions),
-                equity,
-                entry_price=entry_price,
-                daily_start_equity=baseline,
-            ):
+            signal.stop_loss, signal.take_profit = stop, target
+            if not risk.approve_signal(signal, len(positions), equity,
+                                       entry_price=entry_price, daily_start_equity=baseline):
                 print("RISK BLOCKED: signal failed approval.")
                 time.sleep(20)
                 continue
 
             loss_per_lot = broker.calculate_loss_per_lot(
-                broker.config.symbol,
-                signal.side,
-                entry_price,
-                stop,
+                broker.config.symbol, signal.side, entry_price, stop
             )
-            volume_min, volume_max, volume_step = broker.get_volume_specs(
-                broker.config.symbol
-            )
+            volume_min, volume_max, volume_step = broker.get_volume_specs(broker.config.symbol)
             lots = risk.calculate_position_size(
-                equity,
-                loss_per_lot,
-                volume_min,
-                volume_max,
-                volume_step,
+                equity, loss_per_lot, volume_min, volume_max, volume_step
             )
             if lots <= 0:
-                print("RISK BLOCKED: risk budget is below the broker minimum volume.")
+                print("RISK BLOCKED: risk budget is below broker minimum volume.")
                 time.sleep(20)
                 continue
 
-            risk_amount = equity * risk.max_risk_per_trade
             print(
-                "DRY-RUN SIGNAL:",
-                signal.side.value,
-                "lots:", f"{lots:.2f}",
-                "equity:", f"${equity:.2f}",
-                "daily baseline:", f"${baseline:.2f}",
-                "risk budget:", f"${risk_amount:.2f}",
-                "entry:", round(entry_price, 3),
-                "stop:", round(stop, 3),
-                "target:", round(target, 3),
+                "APPROVED RSI SIGNAL:", signal.side.value,
+                "lots:", f"{lots:.2f}", "equity:", f"${equity:.2f}",
+                "risk budget:", f"${equity * risk.max_risk_per_trade:.2f}",
+                "entry quote:", round(entry_price, 3),
+                "stop:", round(stop, 3), "target:", round(target, 3),
             )
-            print("NO ORDER SENT — dry-run only.")
+            if not demo_enabled:
+                print("DRY-RUN: demo execution switch is off; no order sent.")
+                time.sleep(20)
+                continue
 
-        except (RuntimeError, ValueError, TypeError, OverflowError) as exc:
-            print("RISK BLOCKED:", str(exc))
-
+            order = Order(
+                id=f"rsi-{stamp.strftime('%Y%m%d%H%M%S')}",
+                symbol=broker.config.symbol,
+                side=signal.side,
+                quantity=lots,
+                order_type=OrderType.MARKET,
+                limit_price=target,
+                stop_price=stop,
+                created_at=datetime.now(timezone.utc),
+            )
+            result = broker.place_order(order)
+            if result.status in (OrderStatus.FILLED, OrderStatus.PARTIALLY_FILLED):
+                event_time = (result.filled_at or datetime.now(timezone.utc)).isoformat()
+                append_jsonl(Path("data/trade_events.jsonl"), {
+                    "event": "fill",
+                    "timestamp": event_time,
+                    "bar_timestamp": stamp.isoformat(),
+                    "order_id": result.id,
+                    "symbol": result.symbol,
+                    "side": result.side.value,
+                    "status": result.status.value,
+                    "price": float(result.filled_price),
+                    "lots": float(result.quantity),
+                    "stop_loss": stop,
+                    "take_profit": target,
+                    "signal_reason": signal.reason,
+                })
+                print("MT5 CONFIRMED", result.status.value, "order:", result.id,
+                      "fill:", result.filled_price, "lots:", result.quantity)
+            else:
+                append_jsonl(Path("data/trade_events.jsonl"), {
+                    "event": "rejected",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "bar_timestamp": stamp.isoformat(),
+                    "order_id": result.id,
+                    "symbol": result.symbol,
+                    "side": result.side.value,
+                    "status": result.status.value,
+                    "lots": float(result.quantity),
+                    "signal_reason": signal.reason,
+                })
+                print("MT5 REJECTED order; no fill was recorded.")
+        except (RuntimeError, ValueError, TypeError, OverflowError, OSError) as exc:
+            print("FAIL-CLOSED:", str(exc))
+        except Exception as exc:
+            # Unexpected errors must stop this iteration, never bypass risk gates.
+            print("UNEXPECTED ERROR — no retry/order this cycle:", repr(exc))
         time.sleep(20)
 
 
