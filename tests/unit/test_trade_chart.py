@@ -69,7 +69,7 @@ def test_chart_plots_exit_only_when_near_recorded_market_bar(tmp_path):
     trades = tmp_path / "trade_events.jsonl"
     output = tmp_path / "chart.html"
     bars.write_text(
-        json.dumps({"timestamp": "2026-12-08T10:00:00+00:00", "close": 2600.0}) + "\\n",
+        json.dumps({"timestamp": "2026-12-08T10:00:00+00:00", "close": 2600.0}) + "\n",
         encoding="utf-8",
     )
     trades.write_text(
@@ -80,7 +80,7 @@ def test_chart_plots_exit_only_when_near_recorded_market_bar(tmp_path):
             "realized_pnl": 2.5,
             "side": "buy",
             "lots": 0.01,
-        }) + "\\n"
+        }) + "\n"
         + json.dumps({
             "event": "close",
             "timestamp": "2026-11-01T10:00:00+00:00",
@@ -88,7 +88,7 @@ def test_chart_plots_exit_only_when_near_recorded_market_bar(tmp_path):
             "realized_pnl": -1.0,
             "side": "sell",
             "lots": 0.01,
-        }) + "\\n",
+        }) + "\n",
         encoding="utf-8",
     )
 
