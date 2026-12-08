@@ -1,4 +1,4 @@
-"""Read-only gold market-data adapter for the Exness MetaTrader 5 terminal.
+"""Exness MT5 market-data adapter with strictly opt-in demo-only execution.
 
 This only works on Windows, on the same machine where MT5 is installed
 and already able to log in. The official MetaTrader5 package talks to
