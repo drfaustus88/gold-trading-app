@@ -184,6 +184,7 @@ class ExnessMT5Broker(Broker):
                 order.status = OrderStatus.REJECTED
                 return order
             order.filled_price = float(result.price)
+            order.quantity = float(getattr(result, "volume", order.quantity))
             order.filled_at = datetime.now(timezone.utc)
             order.id = str(getattr(result, "order", "") or getattr(result, "deal", ""))
             return order
