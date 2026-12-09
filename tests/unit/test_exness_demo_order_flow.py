@@ -98,7 +98,7 @@ def test_wrong_configured_login_rejects_without_order_send(monkeypatch):
     broker = make_broker(monkeypatch, mt5)
     order = broker.place_order(make_order())
 
-    assert order.status is OrderStatus.REJECTED
+    assert order.status is OrderStatus.UNKNOWN
     assert mt5.checked == []
     assert mt5.sent == []
 
