@@ -26,6 +26,7 @@ class OrderStatus(str, Enum):
     PARTIALLY_FILLED = "partially_filled"
     CANCELLED = "cancelled"
     REJECTED = "rejected"
+    UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,8 @@ class Order:
     filled_price: Optional[float] = None
     filled_at: Optional[datetime] = None
     created_at: datetime = field(default_factory=datetime.utcnow)
+    deal_id: Optional[str] = None
+    position_id: Optional[str] = None
 
 
 @dataclass
@@ -84,3 +87,6 @@ class Position:
     stop_loss: Optional[float] = None
     take_profit: Optional[float] = None
     unrealized_pnl: float = 0.0
+    ticket: Optional[str] = None
+    identifier: Optional[str] = None
+    magic: Optional[int] = None
