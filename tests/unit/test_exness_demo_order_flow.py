@@ -99,7 +99,7 @@ def test_wrong_configured_login_rejects_without_order_send(monkeypatch):
     broker = make_broker(monkeypatch, mt5)
     order = broker.place_order(make_order())
 
-    assert order.status is OrderStatus.UNKNOWN
+    assert order.status is OrderStatus.REJECTED
     assert mt5.checked == []
     assert mt5.sent == []
 
@@ -141,8 +141,32 @@ def test_invalid_mt5_fill_details_are_not_recorded(monkeypatch, price, volume):
     broker = make_broker(monkeypatch, mt5)
     order = broker.place_order(make_order())
 
-    assert order.status is OrderStatus.REJECTED
+    assert order.status is OrderStatus.UNKNOWN
 
+
+
+def test_order_send_none_is_unknown_not_rejected(monkeypatch):
+    mt5 = FakeMT5(send_result=None)
+    broker = make_broker(monkeypatch, mt5)
+    order = broker.place_order(make_order())
+    assert order.status is OrderStatus.UNKNOWN
+    assert len(mt5.sent) == 1
+
+
+def test_order_send_exception_is_unknown_not_rejected(monkeypatch):
+    mt5 = FakeMT5(send_error=TimeoutError("terminal response timed out"))
+    broker = make_broker(monkeypatch, mt5)
+    order = broker.place_order(make_order())
+    assert order.status is OrderStatus.UNKNOWN
+    assert len(mt5.sent) == 1
+
+
+def test_explicit_broker_rejection_is_rejected(monkeypatch):
+    result = SimpleNamespace(retcode=FakeMT5.TRADE_RETCODE_REJECT, price=0.0, volume=0.0)
+    mt5 = FakeMT5(send_result=result)
+    broker = make_broker(monkeypatch, mt5)
+    order = broker.place_order(make_order())
+    assert order.status is OrderStatus.REJECTED
 
 
 def test_success_retcode_without_broker_ids_remains_unknown(monkeypatch):
