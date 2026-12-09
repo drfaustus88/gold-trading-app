@@ -20,15 +20,16 @@ class FakeMT5:
     TRADE_RETCODE_DONE_PARTIAL = 10010
 
     def __init__(self, *, login=123456, server="Exness-MT5Trial9",
-                 check_retcode=0, send_result=None):
+                 check_retcode=0, send_result="default", send_error=None):
         self.account = SimpleNamespace(
             login=login, server=server, trade_mode=self.ACCOUNT_TRADE_MODE_DEMO
         )
         self.check_retcode = check_retcode
-        self.send_result = send_result or SimpleNamespace(
+        self.send_result = (SimpleNamespace(
             retcode=self.TRADE_RETCODE_DONE, price=2501.2, volume=0.01,
-            order=777, deal=888
-        )
+            order=777, deal=888, position=999
+        ) if send_result == "default" else send_result)
+        self.send_error = send_error
         self.sent = []
         self.checked = []
 
@@ -44,6 +45,8 @@ class FakeMT5:
 
     def order_send(self, request):
         self.sent.append(request)
+        if self.send_error:
+            raise self.send_error
         return self.send_result
 
     def symbol_info(self, symbol):
@@ -82,6 +85,8 @@ def test_demo_order_is_submitted_after_account_and_order_check(monkeypatch):
     assert order.id == "777"
     assert order.filled_price == pytest.approx(2501.2)
     assert order.quantity == pytest.approx(0.01)
+    assert order.deal_id == "888"
+    assert order.position_id == "999"
     assert len(mt5.checked) == 1
     assert len(mt5.sent) == 1
     assert mt5.sent[0]["sl"] == 2490.0
