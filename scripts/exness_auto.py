@@ -298,15 +298,6 @@ def main() -> None:
                 print("DUPLICATE BLOCKED: this RSI candle already had a submission attempt.")
                 time.sleep(20)
                 continue
-            # Persist intent before calling the broker. If the process crashes during
-            # submission, the same signal is not blindly submitted again after restart.
-            append_jsonl(Path("data/signal_attempts.jsonl"), {
-                "event": "submission_attempt",
-                "bar_timestamp": bar_key,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "side": signal.side.value,
-                "symbol": signal.symbol,
-            })
             order = Order(
                 id=f"rsi-{stamp.strftime('%Y%m%d%H%M%S')}",
                 symbol=broker.config.symbol,
@@ -317,6 +308,18 @@ def main() -> None:
                 stop_price=stop,
                 created_at=datetime.now(timezone.utc),
             )
+            # Persist exact client identity before calling the broker. A crash
+            # from this point onward keeps all future submissions locked.
+            append_jsonl(Path("data/signal_attempts.jsonl"), {
+                "event": "submission_attempt",
+                "bar_timestamp": bar_key,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_order_id": order.id,
+                "request_comment": "gdr-" + order.id[-24:],
+                "side": signal.side.value,
+                "symbol": signal.symbol,
+                "requested_lots": float(lots),
+            })
             result = broker.place_order(order)
             if result.status in (OrderStatus.FILLED, OrderStatus.PARTIALLY_FILLED):
                 event_time = (result.filled_at or datetime.now(timezone.utc)).isoformat()
