@@ -95,18 +95,45 @@ def record_closed_bars(bars, path: Path = Path("data/market_bars.jsonl")) -> int
     return added
 
 
-def has_submission_attempt(bar_timestamp: str, path: Path = Path("data/signal_attempts.jsonl")) -> bool:
-    """Return True when this candle already had an order-submission attempt."""
+def _read_execution_journal(path: Path) -> list[dict]:
+    """Read a critical execution journal strictly; corruption blocks execution."""
     if not path.exists():
-        return False
-    for line in path.read_text(encoding="utf-8").splitlines():
+        return []
+    rows = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            raise RuntimeError(f"Execution journal contains an empty line at {path}:{number}.")
         try:
             row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if row.get("bar_timestamp") == bar_timestamp and row.get("event") == "submission_attempt":
-            return True
-    return False
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Execution journal is malformed at {path}:{number}.") from exc
+        if not isinstance(row, dict) or not isinstance(row.get("event"), str):
+            raise RuntimeError(f"Execution journal record is invalid at {path}:{number}.")
+        rows.append(row)
+    return rows
+
+
+def unresolved_submission_attempts(path: Path = Path("data/signal_attempts.jsonl")) -> list[dict]:
+    """Return attempts without a durable resolution event; fail closed on corruption."""
+    state = {}
+    for row in _read_execution_journal(path):
+        bar_timestamp = row.get("bar_timestamp")
+        if not isinstance(bar_timestamp, str) or not bar_timestamp:
+            raise RuntimeError("Execution journal record is missing its bar timestamp.")
+        event = row["event"]
+        if event == "submission_attempt":
+            state[bar_timestamp] = row
+        elif event == "submission_resolved":
+            state.pop(bar_timestamp, None)
+    return list(state.values())
+
+
+def has_submission_attempt(bar_timestamp: str, path: Path = Path("data/signal_attempts.jsonl")) -> bool:
+    """Return True when this candle has ever had a submission attempt."""
+    return any(
+        row.get("bar_timestamp") == bar_timestamp and row.get("event") == "submission_attempt"
+        for row in _read_execution_journal(path)
+    )
 
 
 def record_closed_deals(broker, path: Path = Path("data/trade_events.jsonl")) -> int:
@@ -206,6 +233,16 @@ def main() -> None:
                 print("MT5 closing deals journaled:", new_closes)
             render_chart()
             positions = broker.get_positions()
+            if demo_enabled:
+                unresolved = unresolved_submission_attempts()
+                if unresolved:
+                    print(
+                        "EXECUTION LOCKED: unresolved prior submission(s); "
+                        "reconcile MT5 history and positions before any new order:",
+                        [row.get("bar_timestamp") for row in unresolved],
+                    )
+                    time.sleep(20)
+                    continue
             signal = strategy.generate_signal(closed)
             if signal is None:
                 print(stamp.isoformat(), "no RSI signal")
@@ -288,7 +325,8 @@ def main() -> None:
                     "timestamp": event_time,
                     "bar_timestamp": stamp.isoformat(),
                     "order_id": result.id,
-                    "position_id": str(getattr(result, "position_id", "")),
+                    "deal_id": str(getattr(result, "deal_id", "") or ""),
+                    "position_id": str(getattr(result, "position_id", "") or ""),
                     "symbol": result.symbol,
                     "side": result.side.value,
                     "status": result.status.value,
@@ -298,9 +336,31 @@ def main() -> None:
                     "take_profit": target,
                     "signal_reason": signal.reason,
                 })
+                append_jsonl(Path("data/signal_attempts.jsonl"), {
+                    "event": "submission_resolved",
+                    "bar_timestamp": bar_key,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "status": result.status.value,
+                    "order_id": result.id,
+                    "deal_id": str(getattr(result, "deal_id", "") or ""),
+                    "position_id": str(getattr(result, "position_id", "") or ""),
+                })
                 print("MT5 CONFIRMED", result.status.value, "order:", result.id,
                       "fill:", result.filled_price, "lots:", result.quantity)
                 render_chart()
+            elif result.status is OrderStatus.UNKNOWN:
+                append_jsonl(Path("data/trade_events.jsonl"), {
+                    "event": "submission_uncertain",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "bar_timestamp": stamp.isoformat(),
+                    "order_id": result.id,
+                    "symbol": result.symbol,
+                    "side": result.side.value,
+                    "status": result.status.value,
+                    "requested_lots": float(lots),
+                    "signal_reason": signal.reason,
+                })
+                print("MT5 SUBMISSION UNKNOWN: execution lock retained; do not retry.")
             else:
                 append_jsonl(Path("data/trade_events.jsonl"), {
                     "event": "rejected",
@@ -313,7 +373,14 @@ def main() -> None:
                     "lots": float(result.quantity),
                     "signal_reason": signal.reason,
                 })
-                print("MT5 REJECTED order; no fill was recorded.")
+                append_jsonl(Path("data/signal_attempts.jsonl"), {
+                    "event": "submission_resolved",
+                    "bar_timestamp": bar_key,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "status": result.status.value,
+                    "order_id": result.id,
+                })
+                print("MT5 definitively rejected order; no fill was recorded.")
         except (RuntimeError, ValueError, TypeError, OverflowError, OSError) as exc:
             print("FAIL-CLOSED:", str(exc))
         except Exception as exc:
