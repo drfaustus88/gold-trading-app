@@ -229,12 +229,17 @@ class ExnessMT5Broker(Broker):
 
             result_volume = float(result.volume)
             result_price = float(result.price)
+            mt5_order = getattr(result, "order", None)
+            mt5_deal = getattr(result, "deal", None)
+            mt5_position = getattr(result, "position", None)
             if (
                 not math.isfinite(result_volume)
                 or result_volume <= 0
                 or result_volume > lots
                 or not math.isfinite(result_price)
                 or result_price <= 0
+                or not mt5_order
+                or not mt5_deal
             ):
                 return order
 
@@ -242,9 +247,6 @@ class ExnessMT5Broker(Broker):
             order.filled_price = result_price
             order.quantity = result_volume
             order.filled_at = datetime.now(timezone.utc)
-            mt5_order = getattr(result, "order", None)
-            mt5_deal = getattr(result, "deal", None)
-            mt5_position = getattr(result, "position", None)
             if mt5_order:
                 order.id = str(mt5_order)
             if mt5_deal:
