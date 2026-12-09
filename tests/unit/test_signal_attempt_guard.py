@@ -56,6 +56,6 @@ def test_unresolved_attempt_blocks_other_candles_after_restart(tmp_path):
 
 def test_malformed_execution_journal_fails_closed(tmp_path):
     journal = tmp_path / "signal_attempts.jsonl"
-    journal.write_text('{"event":"submission_attempt","bar_timestamp":"x"}\\n{bad json\\n', encoding="utf-8")
+    journal.write_text('{"event":"submission_attempt","bar_timestamp":"x"}\n{bad json\n', encoding="utf-8")
     with pytest.raises(RuntimeError, match="malformed"):
         unresolved_submission_attempts(journal)
