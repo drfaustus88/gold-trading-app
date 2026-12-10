@@ -538,6 +538,9 @@ class ExnessMT5Broker(Broker):
             return mt5.ORDER_FILLING_IOC
         return mt5.ORDER_FILLING_RETURN
 
+    def disconnect(self) -> None:
+        self._mt5.shutdown()
+
     @staticmethod
     def _load_package():
         try:
