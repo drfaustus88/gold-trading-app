@@ -15,16 +15,27 @@ def append_confirmed_resolutions(path, reconciliation):
                 raise RuntimeError('Invalid journal record; recovery stopped.')
             rows.append(row)
     pending = {}
+    pending_client_ids = set()
     for row in rows:
         key = row.get('bar_timestamp')
         if not isinstance(key, str) or not key:
             raise RuntimeError('Journal record missing bar timestamp.')
         if row['event'] == 'submission_attempt':
+            client_id = row.get('client_order_id')
+            if not isinstance(client_id, str) or not client_id:
+                raise RuntimeError('Attempt missing client order ID; recovery stopped.')
+            if key in pending:
+                raise RuntimeError('Duplicate pending bar timestamp; recovery stopped.')
+            if client_id in pending_client_ids:
+                raise RuntimeError('Duplicate pending client order ID; recovery stopped.')
             pending[key] = row
+            pending_client_ids.add(client_id)
         elif row['event'] == 'submission_resolved':
             attempt = pending.get(key)
             if attempt is not None and row.get('client_order_id') != attempt.get('client_order_id'):
                 raise RuntimeError('Resolution client ID mismatch; recovery stopped.')
+            if attempt is not None:
+                pending_client_ids.discard(attempt.get('client_order_id'))
             pending.pop(key, None)
     events = reconciliation.get('resolved_events')
     if not isinstance(events, list):

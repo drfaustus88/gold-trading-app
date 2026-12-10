@@ -1,0 +1,53 @@
+import json
+import pytest
+
+from scripts.exness_recovery_journal import append_confirmed_resolutions
+
+def attempt(bar="bar-001", client="order-001"):
+    return {"event": "submission_attempt", "bar_timestamp": bar, "client_order_id": client}
+
+def resolution(bar="bar-001", client="order-001", status="FILLED"):
+    return {"event": "submission_resolved", "bar_timestamp": bar, "client_order_id": client, "status": status}
+
+def write_journal(path, rows):
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+def test_duplicate_pending_bar_timestamp_stops_without_modifying_journal(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt(client="order-001"), attempt(client="order-002")])
+    original = path.read_bytes()
+    with pytest.raises(RuntimeError):
+        append_confirmed_resolutions(path, {"resolved_events": [resolution()]})
+    assert path.read_bytes() == original
+
+def test_duplicate_pending_client_order_id_stops_without_modifying_journal(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt(bar="bar-001"), attempt(bar="bar-002")])
+    original = path.read_bytes()
+    with pytest.raises(RuntimeError):
+        append_confirmed_resolutions(path, {"resolved_events": []})
+    assert path.read_bytes() == original
+
+def test_confirmed_resolution_is_appended_once(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt()])
+    count = append_confirmed_resolutions(path, {"resolved_events": [resolution()]})
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert count == 1
+    assert len(rows) == 2
+    assert rows[-1]["status"] == "FILLED"
+
+def test_partial_and_unknown_events_are_not_appended(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt()])
+    original = path.read_bytes()
+    count = append_confirmed_resolutions(path, {"resolved_events": [resolution(status="PARTIAL"), resolution(status="UNKNOWN")]})
+    assert count == 0
+    assert path.read_bytes() == original
+
+def test_mismatched_client_id_is_not_appended(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt()])
+    count = append_confirmed_resolutions(path, {"resolved_events": [resolution(client="wrong-order")]})
+    assert count == 0
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
