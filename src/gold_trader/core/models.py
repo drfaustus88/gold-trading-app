@@ -48,7 +48,7 @@ class Signal:
 
     symbol: str
     side: Side
-    strength: float  # 0.0 – 1.0
+    strength: float  # 0.0 to 1.0
     timestamp: datetime
     reason: str = ""
     stop_loss: Optional[float] = None
@@ -73,6 +73,7 @@ class Order:
     created_at: datetime = field(default_factory=datetime.utcnow)
     deal_id: Optional[str] = None
     position_id: Optional[str] = None
+    submission_attempted: bool = False
 
 
 @dataclass

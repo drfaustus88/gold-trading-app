@@ -339,32 +339,22 @@ def main() -> None:
                     "take_profit": target,
                     "signal_reason": signal.reason,
                 })
-                append_jsonl(Path("data/signal_attempts.jsonl"), {
-                    "event": "submission_resolved",
-                    "bar_timestamp": bar_key,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "status": result.status.value,
-                    "order_id": result.id,
-                    "deal_id": str(getattr(result, "deal_id", "") or ""),
-                    "position_id": str(getattr(result, "position_id", "") or ""),
-                })
-                print("MT5 CONFIRMED", result.status.value, "order:", result.id,
-                      "fill:", result.filled_price, "lots:", result.quantity)
+                full_fill = result.status is OrderStatus.FILLED and math.isclose(float(result.quantity), float(lots), rel_tol=0.0, abs_tol=1e-9)
+                if full_fill:
+                    append_jsonl(Path("data/signal_attempts.jsonl"), {
+                        "event": "submission_resolved",
+                        "bar_timestamp": bar_key,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "status": result.status.value,
+                        "order_id": result.id,
+                        "deal_id": str(getattr(result, "deal_id", "") or ""),
+                        "position_id": str(getattr(result, "position_id", "") or ""),
+                    })
+                    print("MT5 FULL FILL CONFIRMED; execution lock resolved.", result.id)
+                else:
+                    print("MT5 PARTIAL OR INCONSISTENT FILL: execution lock retained; manual reconciliation required.")
                 render_chart()
-            elif result.status is OrderStatus.UNKNOWN:
-                append_jsonl(Path("data/trade_events.jsonl"), {
-                    "event": "submission_uncertain",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "bar_timestamp": stamp.isoformat(),
-                    "order_id": result.id,
-                    "symbol": result.symbol,
-                    "side": result.side.value,
-                    "status": result.status.value,
-                    "requested_lots": float(lots),
-                    "signal_reason": signal.reason,
-                })
-                print("MT5 SUBMISSION UNKNOWN: execution lock retained; do not retry.")
-            else:
+            elif result.status is OrderStatus.REJECTED:
                 append_jsonl(Path("data/trade_events.jsonl"), {
                     "event": "rejected",
                     "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -374,21 +364,39 @@ def main() -> None:
                     "side": result.side.value,
                     "status": result.status.value,
                     "lots": float(result.quantity),
+                    "submission_attempted": bool(getattr(result, "submission_attempted", False)),
                     "signal_reason": signal.reason,
                 })
-                append_jsonl(Path("data/signal_attempts.jsonl"), {
-                    "event": "submission_resolved",
-                    "bar_timestamp": bar_key,
+                if not getattr(result, "submission_attempted", False):
+                    append_jsonl(Path("data/signal_attempts.jsonl"), {
+                        "event": "submission_resolved",
+                        "bar_timestamp": bar_key,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "status": "preflight_rejected",
+                        "order_id": result.id,
+                    })
+                    print("MT5 preflight rejection; no broker submission was attempted.")
+                else:
+                    print("MT5 broker rejection after submission: execution lock retained for independent reconciliation.")
+            else:
+                append_jsonl(Path("data/trade_events.jsonl"), {
+                    "event": "submission_uncertain",
                     "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "status": result.status.value,
+                    "bar_timestamp": stamp.isoformat(),
                     "order_id": result.id,
+                    "symbol": result.symbol,
+                    "side": result.side.value,
+                    "status": result.status.value,
+                    "requested_lots": float(lots),
+                    "submission_attempted": bool(getattr(result, "submission_attempted", False)),
+                    "signal_reason": signal.reason,
                 })
-                print("MT5 definitively rejected order; no fill was recorded.")
+                print("MT5 outcome not safely resolved: execution lock retained; do not retry.")
         except (RuntimeError, ValueError, TypeError, OverflowError, OSError) as exc:
             print("FAIL-CLOSED:", str(exc))
         except Exception as exc:
             # Unexpected errors must stop this iteration, never bypass risk gates.
-            print("UNEXPECTED ERROR — no retry/order this cycle:", repr(exc))
+            print("UNEXPECTED ERROR â€” no retry/order this cycle:", repr(exc))
         time.sleep(20)
 
 

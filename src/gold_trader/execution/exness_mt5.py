@@ -196,6 +196,7 @@ class ExnessMT5Broker(Broker):
         # From this exact point onward, an exception or malformed response
         # cannot prove that the broker did not accept the request.
         order.status = OrderStatus.UNKNOWN
+        order.submission_attempted = True
         try:
             result = mt5.order_send(request)
         except Exception:
