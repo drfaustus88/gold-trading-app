@@ -100,7 +100,11 @@ class ExnessMT5Broker(Broker):
         return bid, ask
 
     def place_order(self, order: Order) -> Order:
-        """Submit a market order only to the explicitly enabled demo account."""
+        """Submit a market order only to the explicitly enabled demo account.
+
+        Any uncertain result after order_send() is UNKNOWN. It must be
+        reconciled before another submission is permitted.
+        """
         if not self.config.enable_demo_trading:
             order.status = OrderStatus.REJECTED
             return order
@@ -126,17 +130,17 @@ class ExnessMT5Broker(Broker):
             return order
 
         mt5 = self._mt5
-        account = mt5.account_info()
-        if (
-            account is None
-            or account.server != "Exness-MT5Trial9"
-            or int(getattr(account, "login", -1)) != self.config.login
-            or account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO
-        ):
-            order.status = OrderStatus.REJECTED
-            return order
-
         try:
+            account = mt5.account_info()
+            if (
+                account is None
+                or account.server != "Exness-MT5Trial9"
+                or int(getattr(account, "login", -1)) != self.config.login
+                or account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO
+            ):
+                order.status = OrderStatus.REJECTED
+                return order
+
             self._prepare_symbol(order.symbol)
             lots = self._lots_for(order.symbol, requested_quantity)
             if lots <= 0 or not math.isclose(lots, requested_quantity, rel_tol=0, abs_tol=1e-9):
@@ -163,6 +167,8 @@ class ExnessMT5Broker(Broker):
                 order.status = OrderStatus.REJECTED
                 return order
 
+            client_order_id = str(order.id)
+            comment = "gdr-" + client_order_id[-24:]
             request = {
                 "action": mt5.TRADE_ACTION_DEAL,
                 "symbol": order.symbol,
@@ -173,7 +179,7 @@ class ExnessMT5Broker(Broker):
                 "tp": target,
                 "deviation": self.config.deviation_points,
                 "magic": self.config.magic,
-                "comment": "gold-demo-robot",
+                "comment": comment,
                 "type_time": mt5.ORDER_TIME_GTC,
                 "type_filling": self._filling(order.symbol),
             }
@@ -181,36 +187,77 @@ class ExnessMT5Broker(Broker):
             if check is None or int(getattr(check, "retcode", -1)) != 0:
                 order.status = OrderStatus.REJECTED
                 return order
+        except Exception:
+            # Everything above order_send is preflight: no broker submission
+            # has been attempted, so this is a definite local rejection.
+            order.status = OrderStatus.REJECTED
+            return order
+
+        # From this exact point onward, an exception or malformed response
+        # cannot prove that the broker did not accept the request.
+        order.status = OrderStatus.UNKNOWN
+        order.submission_attempted = True
+        try:
             result = mt5.order_send(request)
-            if result is None:
-                order.status = OrderStatus.REJECTED
+        except Exception:
+            return order
+        if result is None:
+            return order
+
+        try:
+            retcode = int(result.retcode)
+            done = getattr(mt5, "TRADE_RETCODE_DONE", 10009)
+            partial = getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", 10010)
+            if retcode not in (done, partial):
+                # Only explicit server rejection codes are definitive.
+                definite_reject_codes = {
+                    getattr(mt5, name, object())
+                    for name in (
+                        "TRADE_RETCODE_REJECT", "TRADE_RETCODE_INVALID",
+                        "TRADE_RETCODE_INVALID_VOLUME", "TRADE_RETCODE_INVALID_PRICE",
+                        "TRADE_RETCODE_INVALID_STOPS", "TRADE_RETCODE_TRADE_DISABLED",
+                        "TRADE_RETCODE_MARKET_CLOSED", "TRADE_RETCODE_NO_MONEY",
+                        "TRADE_RETCODE_INVALID_FILL", "TRADE_RETCODE_ONLY_REAL",
+                        "TRADE_RETCODE_LIMIT_ORDERS", "TRADE_RETCODE_LIMIT_VOLUME",
+                        "TRADE_RETCODE_INVALID_ORDER", "TRADE_RETCODE_LONG_ONLY",
+                        "TRADE_RETCODE_SHORT_ONLY", "TRADE_RETCODE_CLOSE_ONLY",
+                        "TRADE_RETCODE_FIFO_CLOSE", "TRADE_RETCODE_HEDGE_PROHIBITED",
+                    )
+                }
+                if retcode in definite_reject_codes:
+                    order.status = OrderStatus.REJECTED
                 return order
-            result_volume = float(getattr(result, "volume", 0.0))
-            result_price = float(getattr(result, "price", 0.0))
+
+            result_volume = float(result.volume)
+            result_price = float(result.price)
+            mt5_order = getattr(result, "order", None)
+            mt5_deal = getattr(result, "deal", None)
+            mt5_position = getattr(result, "position", None)
             if (
                 not math.isfinite(result_volume)
                 or result_volume <= 0
                 or result_volume > lots
                 or not math.isfinite(result_price)
                 or result_price <= 0
+                or not mt5_order
+                or not mt5_deal
             ):
-                order.status = OrderStatus.REJECTED
                 return order
-            if result.retcode == mt5.TRADE_RETCODE_DONE:
-                order.status = OrderStatus.FILLED
-            elif result.retcode == getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", -1):
-                order.status = OrderStatus.PARTIALLY_FILLED
-            else:
-                order.status = OrderStatus.REJECTED
-                return order
+
+            order.status = OrderStatus.FILLED if retcode == done else OrderStatus.PARTIALLY_FILLED
             order.filled_price = result_price
             order.quantity = result_volume
             order.filled_at = datetime.now(timezone.utc)
-            order.id = str(getattr(result, "order", "") or getattr(result, "deal", ""))
-            order.position_id = str(getattr(result, "position", "") or "")
+            if mt5_order:
+                order.id = str(mt5_order)
+            if mt5_deal:
+                order.deal_id = str(mt5_deal)
+            if mt5_position:
+                order.position_id = str(mt5_position)
             return order
-        except (AttributeError, TypeError, ValueError, RuntimeError, OverflowError):
-            order.status = OrderStatus.REJECTED
+        except Exception:
+            # Parsing a response after order_send is also ambiguous.
+            order.status = OrderStatus.UNKNOWN
             return order
 
     def cancel_order(self, order_id: str) -> bool:
@@ -218,7 +265,9 @@ class ExnessMT5Broker(Broker):
 
     def get_positions(self) -> list[Position]:
         mt5 = self._mt5
-        rows = mt5.positions_get() or []
+        rows = mt5.positions_get()
+        if rows is None:
+            raise RuntimeError(f"MT5 positions query unavailable: {mt5.last_error()}")
         positions: list[Position] = []
         for row in rows:
             side = Side.BUY if row.type == mt5.POSITION_TYPE_BUY else Side.SELL
@@ -232,9 +281,84 @@ class ExnessMT5Broker(Broker):
                     stop_loss=float(row.sl) or None,
                     take_profit=float(row.tp) or None,
                     unrealized_pnl=float(row.profit),
+                    ticket=str(getattr(row, "ticket", "") or "") or None,
+                    identifier=str(getattr(row, "identifier", "") or "") or None,
+                    magic=int(getattr(row, "magic", 0)),
                 )
             )
         return positions
+
+    def get_submission_snapshot(self, since: datetime) -> dict:
+        """Read MT5 order/deal/position evidence for manual submission reconciliation."""
+        if since.tzinfo is None:
+            raise ValueError("Reconciliation start time must be timezone-aware.")
+        mt5 = self._mt5
+        account = mt5.account_info()
+        if (
+            account is None
+            or account.server != self.config.server
+            or int(getattr(account, "login", -1)) != self.config.login
+            or account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO
+        ):
+            raise RuntimeError("Reconciliation blocked: MT5 account identity could not be verified.")
+
+        now = datetime.now(timezone.utc)
+        positions = mt5.positions_get()
+        deals = mt5.history_deals_get(since, now)
+        orders = mt5.history_orders_get(since, now)
+        if positions is None:
+            raise RuntimeError(f"MT5 positions unavailable during reconciliation: {mt5.last_error()}")
+        if deals is None:
+            raise RuntimeError(f"MT5 deal history unavailable during reconciliation: {mt5.last_error()}")
+        if orders is None:
+            raise RuntimeError(f"MT5 order history unavailable during reconciliation: {mt5.last_error()}")
+
+        def matches(row) -> bool:
+            return (
+                getattr(row, "symbol", None) == self.config.symbol
+                and int(getattr(row, "magic", -1)) == self.config.magic
+            )
+
+        def value(row, name, default=None):
+            raw = getattr(row, name, default)
+            if isinstance(raw, datetime):
+                return raw.isoformat()
+            return raw
+
+        return {
+            "account": {
+                "login": int(account.login),
+                "server": account.server,
+                "trade_mode": int(account.trade_mode),
+            },
+            "checked_at": now.isoformat(),
+            "positions": [
+                {key: value(row, key) for key in (
+                    "ticket", "identifier", "symbol", "type", "volume",
+                    "price_open", "sl", "tp", "time", "magic", "comment",
+                )}
+                for row in positions if matches(row)
+            ],
+            "opening_deals": [
+                {key: value(row, key) for key in (
+                    "ticket", "order", "position_id", "entry", "type", "volume",
+                    "price", "time", "magic", "comment", "symbol",
+                )}
+                for row in deals
+                if matches(row) and getattr(row, "entry", None) in {
+                    getattr(mt5, "DEAL_ENTRY_IN", 0),
+                    getattr(mt5, "DEAL_ENTRY_INOUT", 2),
+                }
+            ],
+            "orders": [
+                {key: value(row, key) for key in (
+                    "ticket", "position_id", "type", "state", "volume_initial",
+                    "volume_current", "price_open", "sl", "tp", "time_setup",
+                    "magic", "comment", "symbol",
+                )}
+                for row in orders if matches(row)
+            ],
+        }
 
     def get_closed_deals(self, since: datetime) -> list[dict]:
         """Return confirmed closing deals from MT5 history; never submits orders."""
@@ -413,6 +537,9 @@ class ExnessMT5Broker(Broker):
         if mode & 2:
             return mt5.ORDER_FILLING_IOC
         return mt5.ORDER_FILLING_RETURN
+
+    def disconnect(self) -> None:
+        self._mt5.shutdown()
 
     @staticmethod
     def _load_package():

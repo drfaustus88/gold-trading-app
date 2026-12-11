@@ -95,18 +95,61 @@ def record_closed_bars(bars, path: Path = Path("data/market_bars.jsonl")) -> int
     return added
 
 
-def has_submission_attempt(bar_timestamp: str, path: Path = Path("data/signal_attempts.jsonl")) -> bool:
-    """Return True when this candle already had an order-submission attempt."""
+def _read_execution_journal(path: Path) -> list[dict]:
+    """Read a critical execution journal strictly; corruption blocks execution."""
     if not path.exists():
-        return False
-    for line in path.read_text(encoding="utf-8").splitlines():
+        return []
+    rows = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            raise RuntimeError(f"Execution journal contains an empty line at {path}:{number}.")
         try:
             row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if row.get("bar_timestamp") == bar_timestamp and row.get("event") == "submission_attempt":
-            return True
-    return False
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Execution journal is malformed at {path}:{number}.") from exc
+        if not isinstance(row, dict) or not isinstance(row.get("event"), str):
+            raise RuntimeError(f"Execution journal record is invalid at {path}:{number}.")
+        rows.append(row)
+    return rows
+
+
+def unresolved_submission_attempts(path: Path = Path("data/signal_attempts.jsonl")) -> list[dict]:
+    """Return unresolved attempts and fail closed on invalid journal transitions."""
+    state = {}
+    seen_bars = set()
+    seen_client_ids = set()
+    resolving_statuses = {"FILLED", "CANCELED", "EXPIRED", "REJECTED", "PREFLIGHT_REJECTED"}
+    for row in _read_execution_journal(path):
+        bar_timestamp = row.get("bar_timestamp")
+        if not isinstance(bar_timestamp, str) or not bar_timestamp:
+            raise RuntimeError("Execution journal record is missing its bar timestamp.")
+        event = row["event"]
+        if event == "submission_attempt":
+            client_id = row.get("client_order_id")
+            if not isinstance(client_id, str) or not client_id:
+                raise RuntimeError("Submission attempt is missing its client order ID; stopped.")
+            if bar_timestamp in seen_bars or client_id in seen_client_ids:
+                raise RuntimeError("Duplicate submission attempt detected; stopped.")
+            seen_bars.add(bar_timestamp)
+            seen_client_ids.add(client_id)
+            state[bar_timestamp] = row
+        elif event == "submission_resolved":
+            attempt = state.get(bar_timestamp)
+            if attempt is None:
+                raise RuntimeError("Orphan submission resolution detected; stopped.")
+            if row.get("client_order_id") != attempt.get("client_order_id"):
+                raise RuntimeError("Submission resolution client ID mismatch; stopped.")
+            if row.get("status") not in resolving_statuses:
+                raise RuntimeError("Invalid submission resolution status; stopped.")
+            state.pop(bar_timestamp)
+    return list(state.values())
+
+def has_submission_attempt(bar_timestamp: str, path: Path = Path("data/signal_attempts.jsonl")) -> bool:
+    """Return True when this candle has ever had a submission attempt."""
+    return any(
+        row.get("bar_timestamp") == bar_timestamp and row.get("event") == "submission_attempt"
+        for row in _read_execution_journal(path)
+    )
 
 
 def record_closed_deals(broker, path: Path = Path("data/trade_events.jsonl")) -> int:
@@ -206,6 +249,16 @@ def main() -> None:
                 print("MT5 closing deals journaled:", new_closes)
             render_chart()
             positions = broker.get_positions()
+            if demo_enabled:
+                unresolved = unresolved_submission_attempts()
+                if unresolved:
+                    print(
+                        "EXECUTION LOCKED: unresolved prior submission(s); "
+                        "reconcile MT5 history and positions before any new order:",
+                        [row.get("bar_timestamp") for row in unresolved],
+                    )
+                    time.sleep(20)
+                    continue
             signal = strategy.generate_signal(closed)
             if signal is None:
                 print(stamp.isoformat(), "no RSI signal")
@@ -261,15 +314,6 @@ def main() -> None:
                 print("DUPLICATE BLOCKED: this RSI candle already had a submission attempt.")
                 time.sleep(20)
                 continue
-            # Persist intent before calling the broker. If the process crashes during
-            # submission, the same signal is not blindly submitted again after restart.
-            append_jsonl(Path("data/signal_attempts.jsonl"), {
-                "event": "submission_attempt",
-                "bar_timestamp": bar_key,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "side": signal.side.value,
-                "symbol": signal.symbol,
-            })
             order = Order(
                 id=f"rsi-{stamp.strftime('%Y%m%d%H%M%S')}",
                 symbol=broker.config.symbol,
@@ -280,6 +324,18 @@ def main() -> None:
                 stop_price=stop,
                 created_at=datetime.now(timezone.utc),
             )
+            # Persist exact client identity before calling the broker. A crash
+            # from this point onward keeps all future submissions locked.
+            append_jsonl(Path("data/signal_attempts.jsonl"), {
+                "event": "submission_attempt",
+                "bar_timestamp": bar_key,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_order_id": order.id,
+                "request_comment": "gdr-" + order.id[-24:],
+                "side": signal.side.value,
+                "symbol": signal.symbol,
+                "requested_lots": float(lots),
+            })
             result = broker.place_order(order)
             if result.status in (OrderStatus.FILLED, OrderStatus.PARTIALLY_FILLED):
                 event_time = (result.filled_at or datetime.now(timezone.utc)).isoformat()
@@ -288,7 +344,8 @@ def main() -> None:
                     "timestamp": event_time,
                     "bar_timestamp": stamp.isoformat(),
                     "order_id": result.id,
-                    "position_id": str(getattr(result, "position_id", "")),
+                    "deal_id": str(getattr(result, "deal_id", "") or ""),
+                    "position_id": str(getattr(result, "position_id", "") or ""),
                     "symbol": result.symbol,
                     "side": result.side.value,
                     "status": result.status.value,
@@ -298,10 +355,23 @@ def main() -> None:
                     "take_profit": target,
                     "signal_reason": signal.reason,
                 })
-                print("MT5 CONFIRMED", result.status.value, "order:", result.id,
-                      "fill:", result.filled_price, "lots:", result.quantity)
+                full_fill = result.status is OrderStatus.FILLED and math.isclose(float(result.quantity), float(lots), rel_tol=0.0, abs_tol=1e-9)
+                if full_fill:
+                    append_jsonl(Path("data/signal_attempts.jsonl"), {
+                        "event": "submission_resolved",
+                        "bar_timestamp": bar_key,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "status": result.status.value,
+                        "client_order_id": order.id,
+                        "order_id": result.id,
+                        "deal_id": str(getattr(result, "deal_id", "") or ""),
+                        "position_id": str(getattr(result, "position_id", "") or ""),
+                    })
+                    print("MT5 FULL FILL CONFIRMED; execution lock resolved.", result.id)
+                else:
+                    print("MT5 PARTIAL OR INCONSISTENT FILL: execution lock retained; manual reconciliation required.")
                 render_chart()
-            else:
+            elif result.status is OrderStatus.REJECTED:
                 append_jsonl(Path("data/trade_events.jsonl"), {
                     "event": "rejected",
                     "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -311,14 +381,40 @@ def main() -> None:
                     "side": result.side.value,
                     "status": result.status.value,
                     "lots": float(result.quantity),
+                    "submission_attempted": bool(getattr(result, "submission_attempted", False)),
                     "signal_reason": signal.reason,
                 })
-                print("MT5 REJECTED order; no fill was recorded.")
+                if not getattr(result, "submission_attempted", False):
+                    append_jsonl(Path("data/signal_attempts.jsonl"), {
+                        "event": "submission_resolved",
+                        "bar_timestamp": bar_key,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "status": "PREFLIGHT_REJECTED",
+                        "client_order_id": order.id,
+                        "order_id": result.id,
+                    })
+                    print("MT5 preflight rejection; no broker submission was attempted.")
+                else:
+                    print("MT5 broker rejection after submission: execution lock retained for independent reconciliation.")
+            else:
+                append_jsonl(Path("data/trade_events.jsonl"), {
+                    "event": "submission_uncertain",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "bar_timestamp": stamp.isoformat(),
+                    "order_id": result.id,
+                    "symbol": result.symbol,
+                    "side": result.side.value,
+                    "status": result.status.value,
+                    "requested_lots": float(lots),
+                    "submission_attempted": bool(getattr(result, "submission_attempted", False)),
+                    "signal_reason": signal.reason,
+                })
+                print("MT5 outcome not safely resolved: execution lock retained; do not retry.")
         except (RuntimeError, ValueError, TypeError, OverflowError, OSError) as exc:
             print("FAIL-CLOSED:", str(exc))
         except Exception as exc:
             # Unexpected errors must stop this iteration, never bypass risk gates.
-            print("UNEXPECTED ERROR — no retry/order this cycle:", repr(exc))
+            print("UNEXPECTED ERROR â€” no retry/order this cycle:", repr(exc))
         time.sleep(20)
 
 
