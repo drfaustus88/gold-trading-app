@@ -114,19 +114,35 @@ def _read_execution_journal(path: Path) -> list[dict]:
 
 
 def unresolved_submission_attempts(path: Path = Path("data/signal_attempts.jsonl")) -> list[dict]:
-    """Return attempts without a durable resolution event; fail closed on corruption."""
+    """Return unresolved attempts and fail closed on invalid journal transitions."""
     state = {}
+    seen_bars = set()
+    seen_client_ids = set()
+    resolving_statuses = {"FILLED", "CANCELED", "EXPIRED", "REJECTED", "PREFLIGHT_REJECTED"}
     for row in _read_execution_journal(path):
         bar_timestamp = row.get("bar_timestamp")
         if not isinstance(bar_timestamp, str) or not bar_timestamp:
             raise RuntimeError("Execution journal record is missing its bar timestamp.")
         event = row["event"]
         if event == "submission_attempt":
+            client_id = row.get("client_order_id")
+            if not isinstance(client_id, str) or not client_id:
+                raise RuntimeError("Submission attempt is missing its client order ID; stopped.")
+            if bar_timestamp in seen_bars or client_id in seen_client_ids:
+                raise RuntimeError("Duplicate submission attempt detected; stopped.")
+            seen_bars.add(bar_timestamp)
+            seen_client_ids.add(client_id)
             state[bar_timestamp] = row
         elif event == "submission_resolved":
-            state.pop(bar_timestamp, None)
+            attempt = state.get(bar_timestamp)
+            if attempt is None:
+                raise RuntimeError("Orphan submission resolution detected; stopped.")
+            if row.get("client_order_id") != attempt.get("client_order_id"):
+                raise RuntimeError("Submission resolution client ID mismatch; stopped.")
+            if row.get("status") not in resolving_statuses:
+                raise RuntimeError("Invalid submission resolution status; stopped.")
+            state.pop(bar_timestamp)
     return list(state.values())
-
 
 def has_submission_attempt(bar_timestamp: str, path: Path = Path("data/signal_attempts.jsonl")) -> bool:
     """Return True when this candle has ever had a submission attempt."""
@@ -346,6 +362,7 @@ def main() -> None:
                         "bar_timestamp": bar_key,
                         "timestamp": datetime.now(timezone.utc).isoformat(),
                         "status": result.status.value,
+                        "client_order_id": order.id,
                         "order_id": result.id,
                         "deal_id": str(getattr(result, "deal_id", "") or ""),
                         "position_id": str(getattr(result, "position_id", "") or ""),
@@ -372,7 +389,8 @@ def main() -> None:
                         "event": "submission_resolved",
                         "bar_timestamp": bar_key,
                         "timestamp": datetime.now(timezone.utc).isoformat(),
-                        "status": "preflight_rejected",
+                        "status": "PREFLIGHT_REJECTED",
+                        "client_order_id": order.id,
                         "order_id": result.id,
                     })
                     print("MT5 preflight rejection; no broker submission was attempted.")
