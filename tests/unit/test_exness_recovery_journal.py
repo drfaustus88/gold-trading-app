@@ -51,3 +51,44 @@ def test_mismatched_client_id_is_not_appended(tmp_path):
     count = append_confirmed_resolutions(path, {"resolved_events": [resolution(client="wrong-order")]})
     assert count == 0
     assert len(path.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_orphan_resolution_fails_closed_without_modifying_journal(tmp_path):
+    path = tmp_path / 'journal.jsonl'
+    write_journal(path, [resolution()])
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match='Orphan or duplicate'):
+        append_confirmed_resolutions(path, {'resolved_events': []})
+    assert path.read_bytes() == before
+
+def test_duplicate_historical_resolution_fails_closed(tmp_path):
+    path = tmp_path / 'journal.jsonl'
+    write_journal(path, [attempt(), resolution(), resolution()])
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match='Orphan or duplicate'):
+        append_confirmed_resolutions(path, {'resolved_events': []})
+    assert path.read_bytes() == before
+
+def test_resolved_bar_timestamp_cannot_be_reused(tmp_path):
+    path = tmp_path / 'journal.jsonl'
+    write_journal(path, [attempt(), resolution(), attempt(client='order-002')])
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match='Duplicate bar timestamp'):
+        append_confirmed_resolutions(path, {'resolved_events': []})
+    assert path.read_bytes() == before
+
+def test_resolved_client_order_id_cannot_be_reused(tmp_path):
+    path = tmp_path / 'journal.jsonl'
+    write_journal(path, [attempt(), resolution(), attempt(bar='bar-002')])
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match='Duplicate client order ID'):
+        append_confirmed_resolutions(path, {'resolved_events': []})
+    assert path.read_bytes() == before
+
+def test_invalid_historical_resolution_status_fails_closed(tmp_path):
+    path = tmp_path / 'journal.jsonl'
+    write_journal(path, [attempt(), resolution(status='PARTIAL')])
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match='Invalid resolution status'):
+        append_confirmed_resolutions(path, {'resolved_events': []})
+    assert path.read_bytes() == before
