@@ -124,6 +124,8 @@ def unresolved_submission_attempts(path: Path = Path("data/signal_attempts.jsonl
         if not isinstance(bar_timestamp, str) or not bar_timestamp:
             raise RuntimeError("Execution journal record is missing its bar timestamp.")
         event = row["event"]
+        if event not in {"submission_attempt", "submission_resolved", "fill"}:
+            raise RuntimeError(f"Unknown execution journal event: {event}; stopped.")
         if event == "submission_attempt":
             client_id = row.get("client_order_id")
             if not isinstance(client_id, str) or not client_id:

@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-RESOLVING_STATUSES = {'FILLED', 'CANCELED', 'EXPIRED', 'REJECTED'}
+RESOLVING_STATUSES = {'FILLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'PREFLIGHT_REJECTED'}
 
 def append_confirmed_resolutions(path, reconciliation):
     path = Path(path)
@@ -21,6 +21,8 @@ def append_confirmed_resolutions(path, reconciliation):
         key = row.get('bar_timestamp')
         if not isinstance(key, str) or not key:
             raise RuntimeError('Journal record missing bar timestamp.')
+        if row['event'] not in {'submission_attempt', 'submission_resolved'}:
+            raise RuntimeError('Unknown recovery journal event; recovery stopped.')
         if row['event'] == 'submission_attempt':
             client_id = row.get('client_order_id')
             if not isinstance(client_id, str) or not client_id:

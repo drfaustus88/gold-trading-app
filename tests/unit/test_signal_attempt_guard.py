@@ -83,6 +83,13 @@ def test_partial_resolution_fails_closed(tmp_path):
     with pytest.raises(RuntimeError, match='Invalid submission resolution status'):
         unresolved_submission_attempts(journal)
 
+def test_unknown_execution_journal_event_fails_closed(tmp_path):
+    journal = tmp_path / "signal_attempts.jsonl"
+    append_jsonl(journal, {"event": "mystery_event", "bar_timestamp": "bar-unknown"})
+    with pytest.raises(RuntimeError, match="Unknown execution journal event"):
+        unresolved_submission_attempts(journal)
+
+
 def test_duplicate_submission_attempt_fails_closed(tmp_path):
     journal = tmp_path / 'signal_attempts.jsonl'
     append_jsonl(journal, {'event': 'submission_attempt', 'bar_timestamp': 'bar-001', 'client_order_id': 'order-001'})

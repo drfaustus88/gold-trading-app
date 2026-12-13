@@ -92,3 +92,20 @@ def test_invalid_historical_resolution_status_fails_closed(tmp_path):
     with pytest.raises(RuntimeError, match='Invalid resolution status'):
         append_confirmed_resolutions(path, {'resolved_events': []})
     assert path.read_bytes() == before
+
+
+def test_preflight_rejection_is_valid_historical_resolution(tmp_path):
+    path = tmp_path / 'journal.jsonl'
+    write_journal(path, [attempt(), resolution(status='PREFLIGHT_REJECTED')])
+    before = path.read_bytes()
+    assert append_confirmed_resolutions(path, {'resolved_events': []}) == 0
+    assert path.read_bytes() == before
+
+
+def test_unknown_historical_event_fails_closed_without_modifying_journal(tmp_path):
+    path = tmp_path / 'journal.jsonl'
+    write_journal(path, [attempt(), {'event': 'mystery_event', 'bar_timestamp': 'bar-002'}])
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match='Unknown recovery journal event'):
+        append_confirmed_resolutions(path, {'resolved_events': []})
+    assert path.read_bytes() == before
