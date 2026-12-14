@@ -183,11 +183,31 @@ def reconcile_attempt(
         _validate_evidence(evidence, expected_account)
         if not isinstance(expected_magic, int) or isinstance(expected_magic, bool):
             raise ValueError("Expected magic number must be an integer.")
-        if set(order_types) != {"BUY", "SELL"}:
-            raise ValueError("Both BUY and SELL MT5 order types are required.")
+        if (
+            not isinstance(order_types, dict)
+            or set(order_types) != {"BUY", "SELL"}
+            or any(
+                not isinstance(value, int) or isinstance(value, bool)
+                for value in order_types.values()
+            )
+            or len(set(order_types.values())) != 2
+        ):
+            raise ValueError(
+                "MT5 order-type mapping must contain distinct integer constants."
+            )
         required = {"FILLED", "PARTIAL", "CANCELED", "EXPIRED", "REJECTED"}
-        if not required.issubset(order_states):
-            raise ValueError("MT5 order-state mapping is incomplete.")
+        if (
+            not isinstance(order_states, dict)
+            or not required.issubset(order_states)
+            or any(
+                not isinstance(value, int) or isinstance(value, bool)
+                for value in order_states.values()
+            )
+            or len(set(order_states.values())) != len(order_states)
+        ):
+            raise ValueError(
+                "MT5 order-state mapping must contain unique integer constants."
+            )
 
         matches = []
         for order in evidence["orders"]:
@@ -255,9 +275,10 @@ def reconcile_attempt(
         if len(position_ids) != 1:
             return _unresolved("Opening deals refer to multiple position IDs.")
         order_position_id = order.get("position_id")
-        if order_position_id is not None and str(order_position_id) != next(iter(position_ids)):
+        if order_position_id is None:
+            return _unresolved("Filled order is missing its position ID.")
+        if str(order_position_id) != next(iter(position_ids)):
             return _unresolved("Order position ID conflicts with linked opening deals.")
-            return _unresolved("Opening deals refer to multiple position IDs.")
         return {
             "status": "FILLED",
             "reason": "Filled order and linked opening deals verify requested volume.",

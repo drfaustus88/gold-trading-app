@@ -1,5 +1,37 @@
 import json
+import math
 from pathlib import Path
+
+def _validate_new_resolution(event):
+    status = event.get("status")
+    if status not in {"FILLED", "CANCELED", "EXPIRED", "REJECTED"}:
+        raise RuntimeError("Invalid new broker resolution status.")
+    for field in ("bar_timestamp", "timestamp", "client_order_id", "reason", "order_id"):
+        value = event.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise RuntimeError(f"Invalid resolution field: {field}.")
+    if status == "FILLED":
+        for field in ("deal_id", "position_id"):
+            value = event.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise RuntimeError(f"Filled resolution missing {field}.")
+        lots = event.get("filled_lots")
+        if isinstance(lots, bool) or not isinstance(lots, (int, float)):
+            raise RuntimeError("Invalid filled volume.")
+        try:
+            finite = math.isfinite(lots)
+        except OverflowError:
+            raise RuntimeError("Invalid filled volume.")
+        if not finite or lots <= 0:
+            raise RuntimeError("Invalid filled volume.")
+    else:
+        if "deal_id" not in event or event["deal_id"] is not None:
+            raise RuntimeError("Terminal resolution has deal evidence.")
+        if "position_id" not in event or event["position_id"] is not None:
+            raise RuntimeError("Terminal resolution has position evidence.")
+        if "filled_lots" in event:
+            raise RuntimeError("Terminal resolution must not contain filled volume.")
+
 
 RESOLVING_STATUSES = {'FILLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'PREFLIGHT_REJECTED'}
 
@@ -56,6 +88,7 @@ def append_confirmed_resolutions(path, reconciliation):
             continue
         if event.get('status') not in RESOLVING_STATUSES:
             continue
+        _validate_new_resolution(event)
         accepted.append(event)
         pending.pop(key)
     if accepted:

@@ -5,7 +5,7 @@ ATTEMPT = {"bar_timestamp": "2026-12-10T10:00:00+00:00", "client_order_id": "rsi
 ORDER_TYPES = {"BUY": 0, "SELL": 1}
 ORDER_STATES = {"FILLED": 4, "PARTIAL": 3, "CANCELED": 2, "EXPIRED": 6, "REJECTED": 5}
 def evidence(state=4, volume=0.01, duplicate=False, complete=True):
-    order = {"ticket": 777, "comment": ATTEMPT["request_comment"], "symbol": "XAUUSDm", "magic": 88001, "type": 0, "state": state}
+    order = {"ticket": 777, "comment": ATTEMPT["request_comment"], "symbol": "XAUUSDm", "magic": 88001, "type": 0, "state": state, "position_id": 999}
     orders = [order, dict(order)] if duplicate else [order]
     deals = [] if state in (2, 5, 6) else [{"ticket": 888, "order": 777, "position_id": 999, "symbol": "XAUUSDm", "magic": 88001, "type": 0, "entry": 0, "volume": volume}]
     return {"complete": complete, "account": dict(ACCOUNT), "orders": orders, "deals": deals, "positions": []}
@@ -50,6 +50,52 @@ def test_duplicate_deal_ticket_stays_unresolved():
     data = evidence()
     data["deals"].append(dict(data["deals"][0]))
     assert reconcile(data)["status"] == "UNRESOLVED"
+
+def test_duplicate_order_type_constants_stay_unresolved():
+    duplicate_types = {"BUY": 0, "SELL": 0}
+    result = reconcile_attempt(
+        ATTEMPT, evidence(), ACCOUNT, 88001,
+        duplicate_types, ORDER_STATES, (0, 2),
+    )
+    assert result["status"] == "UNRESOLVED"
+    assert "order-type mapping" in result["reason"].lower()
+
+
+def test_boolean_order_type_constant_stays_unresolved():
+    invalid_types = {"BUY": 0, "SELL": True}
+    result = reconcile_attempt(
+        ATTEMPT, evidence(), ACCOUNT, 88001,
+        invalid_types, ORDER_STATES, (0, 2),
+    )
+    assert result["status"] == "UNRESOLVED"
+    assert "order-type mapping" in result["reason"].lower()
+
+
+def test_duplicate_order_state_constants_stay_unresolved():
+    duplicate_states = dict(ORDER_STATES, REJECTED=4)
+    result = reconcile_attempt(
+        ATTEMPT, evidence(), ACCOUNT, 88001,
+        ORDER_TYPES, duplicate_states, (0, 2),
+    )
+    assert result["status"] == "UNRESOLVED"
+    assert "order-state mapping" in result["reason"].lower()
+
+
+def test_boolean_order_state_constant_stays_unresolved():
+    invalid_states = dict(ORDER_STATES, FILLED=True)
+    result = reconcile_attempt(
+        ATTEMPT, evidence(), ACCOUNT, 88001,
+        ORDER_TYPES, invalid_states, (0, 2),
+    )
+    assert result["status"] == "UNRESOLVED"
+    assert "order-state mapping" in result["reason"].lower()
+
+
+def test_filled_order_missing_position_id_stays_unresolved():
+    data = evidence()
+    del data["orders"][0]["position_id"]
+    assert reconcile(data)["status"] == "UNRESOLVED"
+
 
 def test_order_position_id_mismatch_stays_unresolved():
     data = evidence()

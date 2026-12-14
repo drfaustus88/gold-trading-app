@@ -21,6 +21,7 @@ def evidence(state=4, volume=0.01, duplicate=False):
         "magic": 88001,
         "type": 0,
         "state": state,
+        "position_id": 999,
     }
     orders = [order, dict(order)] if duplicate else [order]
     deals = [] if state in (2, 5, 6) else [{

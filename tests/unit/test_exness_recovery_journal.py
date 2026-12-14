@@ -7,7 +7,20 @@ def attempt(bar="bar-001", client="order-001"):
     return {"event": "submission_attempt", "bar_timestamp": bar, "client_order_id": client}
 
 def resolution(bar="bar-001", client="order-001", status="FILLED"):
-    return {"event": "submission_resolved", "bar_timestamp": bar, "client_order_id": client, "status": status}
+    event = {
+        "event": "submission_resolved",
+        "bar_timestamp": bar,
+        "timestamp": "2026-12-14T00:00:00+00:00",
+        "client_order_id": client,
+        "status": status,
+        "reason": "Verified broker evidence.",
+        "order_id": "broker-order-001",
+        "deal_id": "broker-deal-001" if status == "FILLED" else None,
+        "position_id": "broker-position-001" if status == "FILLED" else None,
+    }
+    if status == "FILLED":
+        event["filled_lots"] = 0.01
+    return event
 
 def write_journal(path, rows):
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
@@ -108,4 +121,68 @@ def test_unknown_historical_event_fails_closed_without_modifying_journal(tmp_pat
     before = path.read_bytes()
     with pytest.raises(RuntimeError, match='Unknown recovery journal event'):
         append_confirmed_resolutions(path, {'resolved_events': []})
+    assert path.read_bytes() == before
+
+@pytest.mark.parametrize("field", ["timestamp", "reason", "order_id", "deal_id", "position_id"])
+def test_filled_resolution_missing_evidence_is_rejected_without_write(tmp_path, field):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt()])
+    before = path.read_bytes()
+    event = resolution()
+    event.pop(field)
+    with pytest.raises(RuntimeError):
+        append_confirmed_resolutions(path, {"resolved_events": [event]})
+    assert path.read_bytes() == before
+
+@pytest.mark.parametrize("lots", [0, -0.01, float("nan"), float("inf"), 10**400, True, "0.01", None])
+def test_invalid_filled_volume_is_rejected_without_write(tmp_path, lots):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt()])
+    before = path.read_bytes()
+    event = resolution()
+    event["filled_lots"] = lots
+    with pytest.raises(RuntimeError):
+        append_confirmed_resolutions(path, {"resolved_events": [event]})
+    assert path.read_bytes() == before
+
+@pytest.mark.parametrize("status", ["CANCELED", "EXPIRED", "REJECTED"])
+def test_valid_terminal_resolution_is_appended(tmp_path, status):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt()])
+    count = append_confirmed_resolutions(path, {"resolved_events": [resolution(status=status)]})
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert count == 1
+    assert rows[-1]["status"] == status
+    assert rows[-1]["deal_id"] is None
+    assert rows[-1]["position_id"] is None
+    assert "filled_lots" not in rows[-1]
+
+@pytest.mark.parametrize("field,value", [("deal_id", "unexpected-deal"), ("position_id", "unexpected-position"), ("filled_lots", 0.01)])
+def test_terminal_resolution_rejects_fill_evidence(tmp_path, field, value):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt()])
+    before = path.read_bytes()
+    event = resolution(status="CANCELED")
+    event[field] = value
+    with pytest.raises(RuntimeError):
+        append_confirmed_resolutions(path, {"resolved_events": [event]})
+    assert path.read_bytes() == before
+
+def test_new_preflight_rejection_is_not_accepted_as_broker_resolution(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt()])
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError):
+        append_confirmed_resolutions(path, {"resolved_events": [resolution(status="PREFLIGHT_REJECTED")]})
+    assert path.read_bytes() == before
+
+def test_invalid_second_event_prevents_partial_batch_append(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    write_journal(path, [attempt(), attempt(bar="bar-002", client="order-002")])
+    before = path.read_bytes()
+    first = resolution()
+    second = resolution(bar="bar-002", client="order-002")
+    second.pop("order_id")
+    with pytest.raises(RuntimeError):
+        append_confirmed_resolutions(path, {"resolved_events": [first, second]})
     assert path.read_bytes() == before
