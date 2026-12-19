@@ -21,7 +21,48 @@ def reconcile_unresolved_attempts(
     timestamp = checked_at or datetime.now(timezone.utc).isoformat()
     resolved = []
     unresolved = []
+    bar_counts = {}
+    client_id_counts = {}
     for attempt in attempts:
+        if not isinstance(attempt, dict):
+            continue
+        bar = attempt.get("bar_timestamp")
+        client_id = attempt.get("client_order_id")
+        if isinstance(bar, str) and bar:
+            bar_counts[bar] = bar_counts.get(bar, 0) + 1
+        if isinstance(client_id, str) and client_id.strip():
+            client_id_counts[client_id] = client_id_counts.get(client_id, 0) + 1
+    for attempt in attempts:
+        if not isinstance(attempt, dict):
+            unresolved.append({
+                "bar_timestamp": None,
+                "client_order_id": None,
+                "reason": "Invalid submission attempt record.",
+            })
+            continue
+        bar = attempt.get("bar_timestamp")
+        client_id = attempt.get("client_order_id")
+        if not isinstance(bar, str) or not bar:
+            unresolved.append({
+                "bar_timestamp": bar,
+                "client_order_id": client_id,
+                "reason": "Missing or invalid submission bar timestamp.",
+            })
+            continue
+        if not isinstance(client_id, str) or not client_id.strip():
+            unresolved.append({
+                "bar_timestamp": bar,
+                "client_order_id": client_id,
+                "reason": "Missing or invalid client order ID.",
+            })
+            continue
+        if bar_counts.get(bar, 0) > 1 or client_id_counts.get(client_id, 0) > 1:
+            unresolved.append({
+                "bar_timestamp": bar,
+                "client_order_id": client_id,
+                "reason": "Duplicate submission attempt identity; manual review required.",
+            })
+            continue
         result = reconcile_attempt(
             attempt, evidence, expected_account, expected_magic,
             order_types, order_states, opening_deal_entries,
@@ -38,6 +79,10 @@ def reconcile_unresolved_attempts(
             "bar_timestamp": result["bar_timestamp"],
             "timestamp": timestamp,
             "client_order_id": attempt["client_order_id"],
+            "request_comment": attempt["request_comment"],
+            "symbol": attempt["symbol"],
+            "side": attempt["side"],
+            "requested_lots": attempt["requested_lots"],
             "status": result["status"],
             "reason": result["reason"],
             "order_id": result.get("order_id"),
@@ -52,7 +97,8 @@ def reconcile_unresolved_attempts(
 
 def reconcile_and_journal(journal_path, attempts, evidence, expected_account, expected_magic, order_types, order_states, opening_deal_entries, checked_at=None):
     """Reconcile broker evidence and journal only confirmed resolutions."""
-    from scripts.exness_recovery_journal import append_confirmed_resolutions
-    report = reconcile_unresolved_attempts(attempts, evidence, expected_account, expected_magic, order_types, order_states, opening_deal_entries, checked_at)
-    appended = append_confirmed_resolutions(journal_path, report)
-    return {**report, "journal_appended": appended}
+    from scripts.exness_recovery_journal import append_confirmed_resolutions, execution_process_lock
+    with execution_process_lock():
+        report = reconcile_unresolved_attempts(attempts, evidence, expected_account, expected_magic, order_types, order_states, opening_deal_entries, checked_at)
+        appended = append_confirmed_resolutions(journal_path, report, lock_held=True)
+        return {**report, "journal_appended": appended}

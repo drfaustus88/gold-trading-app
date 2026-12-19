@@ -268,24 +268,90 @@ class ExnessMT5Broker(Broker):
         rows = mt5.positions_get()
         if rows is None:
             raise RuntimeError(f"MT5 positions query unavailable: {mt5.last_error()}")
+
+        def finite_number(value, field: str, *, positive: bool = False, non_negative: bool = False) -> float:
+            if isinstance(value, bool):
+                raise RuntimeError(f"MT5 returned an invalid position {field}.")
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise RuntimeError(f"MT5 returned an invalid position {field}.") from exc
+            if not math.isfinite(number) or (positive and number <= 0) or (non_negative and number < 0):
+                raise RuntimeError(f"MT5 returned an invalid position {field}.")
+            return number
+
+        def optional_identifier(value, field: str) -> str | None:
+            if value is None or value == 0 or value == "":
+                return None
+            if isinstance(value, bool):
+                raise RuntimeError(f"MT5 returned an invalid position {field}.")
+            try:
+                identifier_value = int(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise RuntimeError(f"MT5 returned an invalid position {field}.") from exc
+            if identifier_value <= 0 or str(value).strip() not in {str(identifier_value), f"{identifier_value}.0"}:
+                raise RuntimeError(f"MT5 returned an invalid position {field}.")
+            return str(identifier_value)
+
         positions: list[Position] = []
         for row in rows:
-            side = Side.BUY if row.type == mt5.POSITION_TYPE_BUY else Side.SELL
-            positions.append(
-                Position(
-                    symbol=row.symbol,
-                    side=side,
-                    quantity=float(row.volume),
-                    entry_price=float(row.price_open),
-                    entry_time=datetime.fromtimestamp(row.time, tz=timezone.utc),
-                    stop_loss=float(row.sl) or None,
-                    take_profit=float(row.tp) or None,
-                    unrealized_pnl=float(row.profit),
-                    ticket=str(getattr(row, "ticket", "") or "") or None,
-                    identifier=str(getattr(row, "identifier", "") or "") or None,
-                    magic=int(getattr(row, "magic", 0)),
+            try:
+                if not isinstance(row.symbol, str) or not row.symbol.strip():
+                    raise RuntimeError("MT5 returned an invalid position symbol.")
+
+                if row.type == mt5.POSITION_TYPE_BUY:
+                    side = Side.BUY
+                elif row.type == mt5.POSITION_TYPE_SELL:
+                    side = Side.SELL
+                else:
+                    raise RuntimeError("MT5 returned an unknown position type.")
+
+                quantity = finite_number(row.volume, "volume", positive=True)
+                entry_price = finite_number(row.price_open, "entry price", positive=True)
+                timestamp = finite_number(row.time, "timestamp", positive=True)
+                if timestamp > datetime.now(timezone.utc).timestamp() + 30:
+                    raise RuntimeError("MT5 returned an invalid position timestamp: future-dated position timestamp.")
+                try:
+                    entry_time = datetime.fromtimestamp(timestamp, tz=timezone.utc)
+                except (OverflowError, OSError, ValueError) as exc:
+                    raise RuntimeError("MT5 returned an invalid position timestamp.") from exc
+
+                stop_loss = finite_number(row.sl, "stop-loss", non_negative=True)
+                take_profit = finite_number(row.tp, "take-profit", non_negative=True)
+                unrealized_pnl = finite_number(row.profit, "unrealized PnL")
+                ticket = optional_identifier(getattr(row, "ticket", None), "ticket")
+                identifier = optional_identifier(getattr(row, "identifier", None), "identifier")
+
+                raw_magic = getattr(row, "magic", 0)
+                if isinstance(raw_magic, bool):
+                    raise RuntimeError("MT5 returned an invalid position magic number.")
+                try:
+                    magic = int(raw_magic)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise RuntimeError("MT5 returned an invalid position magic number.") from exc
+                if magic < 0 or str(raw_magic).strip() not in {str(magic), f"{magic}.0"}:
+                    raise RuntimeError("MT5 returned an invalid position magic number.")
+
+                positions.append(
+                    Position(
+                        symbol=row.symbol.strip(),
+                        side=side,
+                        quantity=quantity,
+                        entry_price=entry_price,
+                        entry_time=entry_time,
+                        stop_loss=stop_loss or None,
+                        take_profit=take_profit or None,
+                        unrealized_pnl=unrealized_pnl,
+                        ticket=ticket,
+                        identifier=identifier,
+                        magic=magic,
+                    )
                 )
-            )
+            except RuntimeError:
+                raise
+            except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+                raise RuntimeError("MT5 returned an incomplete or malformed position record.") from exc
+
         return positions
 
     def get_submission_snapshot(self, since: datetime) -> dict:
@@ -434,32 +500,33 @@ class ExnessMT5Broker(Broker):
     def _connect(self) -> None:
         mt5 = self._mt5
         path = self.config.terminal_path or None
-        ok = mt5.initialize(path) if path else mt5.initialize()
+        try:
+            ok = mt5.initialize(path) if path else mt5.initialize()
+            if not ok:
+                raise RuntimeError("MT5 did not start: " + str(mt5.last_error()))
+            account = mt5.account_info()
 
-        if not ok:
-            raise RuntimeError("MT5 did not start: " + str(mt5.last_error()))
+            if account is None:
+                raise RuntimeError(
+                    "No authenticated MT5 session. Open Exness MT5 and log in manually."
+                )
 
-        account = mt5.account_info()
+            if account.server != self.config.server:
+                raise RuntimeError(
+                    "Wrong MT5 server: expected " + self.config.server + ", got " + account.server + "."
+                )
 
-        if account is None:
-            mt5.shutdown()
-            raise RuntimeError(
-                "No authenticated MT5 session. Open Exness MT5 and log in manually."
-            )
+            if int(getattr(account, "login", -1)) != self.config.login:
+                raise RuntimeError("Wrong MT5 login: connected account does not match configured login.")
 
-        if account.server != self.config.server:
-            mt5.shutdown()
-            raise RuntimeError(
-                "Wrong MT5 server: expected " + self.config.server + ", got " + account.server + "."
-            )
-
-        if int(getattr(account, "login", -1)) != self.config.login:
-            mt5.shutdown()
-            raise RuntimeError("Wrong MT5 login: connected account does not match configured login.")
-
-        if account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO:
-            mt5.shutdown()
-            raise RuntimeError("Safety check failed: this is not a demo account.")
+            if account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO:
+                raise RuntimeError("Safety check failed: this is not a demo account.")
+        except BaseException:
+            try:
+                mt5.shutdown()
+            except Exception:
+                pass
+            raise
 
     def _prepare_symbol(self, symbol: str) -> None:
         info = self._mt5.symbol_info(symbol)

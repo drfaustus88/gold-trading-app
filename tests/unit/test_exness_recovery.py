@@ -22,6 +22,8 @@ def evidence(state=4, volume=0.01, duplicate=False):
         "type": 0,
         "state": state,
         "position_id": 999,
+        "volume_initial": 0.01,
+        "volume_current": 0.0,
     }
     orders = [order, dict(order)] if duplicate else [order]
     deals = [] if state in (2, 5, 6) else [{
@@ -96,3 +98,36 @@ def test_volume_mismatch_remains_unresolved():
     result = recover(evidence(volume=0.02))
     assert result["resolved_events"] == []
     assert len(result["unresolved"]) == 1
+def test_terminal_order_with_linked_opening_deal_creates_no_resolution():
+    data = evidence()
+    data["orders"][0]["state"] = ORDER_STATES["REJECTED"]
+    result = recover(data)
+    assert result["resolved_events"] == []
+    assert len(result["unresolved"]) == 1
+def test_multiple_opening_deals_create_complete_fill_resolution():
+    data = evidence()
+    data["deals"] = [
+        dict(data["deals"][0], ticket=888, volume=0.004),
+        dict(data["deals"][0], ticket=889, volume=0.006),
+    ]
+    result = recover(data)
+    assert result["unresolved"] == []
+    assert len(result["resolved_events"]) == 1
+    event = result["resolved_events"][0]
+    assert event["status"] == "FILLED"
+    assert event["deal_id"] == "888,889"
+    assert event["filled_lots"] == 0.01
+def test_multiple_opening_deals_with_conflicting_positions_do_not_resolve():
+    data = evidence()
+    data["deals"] = [
+        dict(data["deals"][0], ticket=888, volume=0.005, position_id=999),
+        dict(data["deals"][0], ticket=889, volume=0.005, position_id=1000),
+    ]
+    result = recover(data)
+    assert result["resolved_events"] == []
+    assert len(result["unresolved"]) == 1
+def test_duplicate_attempts_are_not_silently_resolved_twice():
+    duplicate_attempts = [dict(ATTEMPT), dict(ATTEMPT)]
+    result = recover(evidence(), attempts=duplicate_attempts)
+    assert result["resolved_events"] == []
+    assert len(result["unresolved"]) == 2

@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from scripts.exness_reconciliation import normalize_mt5_snapshot, reconcile_attempt
 ACCOUNT = {"server": "Exness-MT5Trial9", "login": 123456, "trade_mode": "DEMO"}
@@ -5,7 +7,7 @@ ATTEMPT = {"bar_timestamp": "2026-12-10T10:00:00+00:00", "client_order_id": "rsi
 ORDER_TYPES = {"BUY": 0, "SELL": 1}
 ORDER_STATES = {"FILLED": 4, "PARTIAL": 3, "CANCELED": 2, "EXPIRED": 6, "REJECTED": 5}
 def evidence(state=4, volume=0.01, duplicate=False, complete=True):
-    order = {"ticket": 777, "comment": ATTEMPT["request_comment"], "symbol": "XAUUSDm", "magic": 88001, "type": 0, "state": state, "position_id": 999}
+    order = {"ticket": 777, "comment": ATTEMPT["request_comment"], "symbol": "XAUUSDm", "magic": 88001, "type": 0, "state": state, "position_id": 999, "volume_initial": 0.01, "volume_current": 0.0}
     orders = [order, dict(order)] if duplicate else [order]
     deals = [] if state in (2, 5, 6) else [{"ticket": 888, "order": 777, "position_id": 999, "symbol": "XAUUSDm", "magic": 88001, "type": 0, "entry": 0, "volume": volume}]
     return {"complete": complete, "account": dict(ACCOUNT), "orders": orders, "deals": deals, "positions": []}
@@ -17,6 +19,16 @@ def test_filled_order():
     assert result["status"] == "FILLED"
     assert result["filled_lots"] == pytest.approx(0.01)
     assert result["position_id"] == "999"
+@pytest.mark.parametrize("value", [None, 0.02, 0, -0.01, True, float("nan")])
+def test_invalid_initial_order_volume_stays_unresolved(value):
+    data = evidence()
+    data["orders"][0]["volume_initial"] = value
+    assert reconcile(data)["status"] == "UNRESOLVED"
+@pytest.mark.parametrize("value", [None, 0.01, -0.01, True, float("nan"), float("inf")])
+def test_invalid_remaining_order_volume_stays_unresolved(value):
+    data = evidence()
+    data["orders"][0]["volume_current"] = value
+    assert reconcile(data)["status"] == "UNRESOLVED"
 
 def test_rejected_order():
     assert reconcile(evidence(state=5))["status"] == "REJECTED"
@@ -29,23 +41,72 @@ def test_duplicate_orders_stay_unresolved():
 def test_wrong_account_stays_unresolved():
     assert reconcile(evidence(), dict(ACCOUNT, login=999999))["status"] == "UNRESOLVED"
 
+@pytest.mark.parametrize("login", [True, False, 0, -1, "123456", None])
+def test_invalid_observed_broker_login_stays_unresolved(login):
+    data = evidence()
+    data["account"]["login"] = login
+    assert reconcile(data)["status"] == "UNRESOLVED"
+
 def test_volume_mismatch_stays_unresolved():
     assert reconcile(evidence(volume=0.02))["status"] == "UNRESOLVED"
 
 def test_incomplete_evidence_stays_unresolved():
     assert reconcile(evidence(complete=False))["status"] == "UNRESOLVED"
 def test_snapshot_normalizer_maps_fields():
-    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "orders": [{"ticket": 777}], "opening_deals": [{"ticket": 888}], "positions": []}
-    result = normalize_mt5_snapshot(snapshot, 0)
+    now = datetime.now(timezone.utc)
+    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": now.isoformat(), "orders": [{"ticket": 777}], "opening_deals": [{"ticket": 888}], "positions": []}
+    result = normalize_mt5_snapshot(snapshot, 0, now=now)
     assert result["complete"] is True
     assert result["account"] == ACCOUNT
     assert result["orders"] == snapshot["orders"]
     assert result["deals"] == snapshot["opening_deals"]
 
-def test_snapshot_normalizer_rejects_non_demo():
-    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 1}, "orders": [], "opening_deals": [], "positions": []}
+@pytest.mark.parametrize("login", [True, False, 0, -1, "123456", None])
+def test_snapshot_normalizer_rejects_invalid_login(login):
+    now = datetime.now(timezone.utc)
+    snapshot = {
+        "account": {"server": ACCOUNT["server"], "login": login, "trade_mode": 0},
+        "checked_at": now.isoformat(),
+        "orders": [],
+        "opening_deals": [],
+        "positions": [],
+    }
+    with pytest.raises(ValueError, match="login"):
+        normalize_mt5_snapshot(snapshot, 0, now=now)
+@pytest.mark.parametrize("server", [None, "", "   ", 123])
+def test_snapshot_normalizer_rejects_invalid_server(server):
+    now = datetime.now(timezone.utc)
+    snapshot = {
+        "account": {"server": server, "login": ACCOUNT["login"], "trade_mode": 0},
+        "checked_at": now.isoformat(),
+        "orders": [],
+        "opening_deals": [],
+        "positions": [],
+    }
+    with pytest.raises(ValueError, match="server"):
+        normalize_mt5_snapshot(snapshot, 0, now=now)
+
+@pytest.mark.parametrize("checked_at", [None, "", "not-a-date", "2026-12-14T10:00:00"])
+def test_snapshot_normalizer_rejects_missing_invalid_or_naive_timestamp(checked_at):
+    now = datetime.now(timezone.utc)
+    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": checked_at, "orders": [], "opening_deals": [], "positions": []}
     with pytest.raises(ValueError):
-        normalize_mt5_snapshot(snapshot, 0)
+        normalize_mt5_snapshot(snapshot, 0, now=now)
+def test_snapshot_normalizer_rejects_stale_timestamp():
+    now = datetime.now(timezone.utc)
+    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": (now - timedelta(seconds=121)).isoformat(), "orders": [], "opening_deals": [], "positions": []}
+    with pytest.raises(ValueError, match="stale"):
+        normalize_mt5_snapshot(snapshot, 0, now=now)
+def test_snapshot_normalizer_rejects_future_timestamp():
+    now = datetime.now(timezone.utc)
+    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": (now + timedelta(seconds=31)).isoformat(), "orders": [], "opening_deals": [], "positions": []}
+    with pytest.raises(ValueError, match="future"):
+        normalize_mt5_snapshot(snapshot, 0, now=now)
+def test_snapshot_normalizer_rejects_non_demo():
+    now = datetime.now(timezone.utc)
+    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 1}, "checked_at": now.isoformat(), "orders": [], "opening_deals": [], "positions": []}
+    with pytest.raises(ValueError, match="demo trade mode"):
+        normalize_mt5_snapshot(snapshot, 0, now=now)
 def test_duplicate_deal_ticket_stays_unresolved():
     data = evidence()
     data["deals"].append(dict(data["deals"][0]))
@@ -89,6 +150,14 @@ def test_boolean_order_state_constant_stays_unresolved():
     )
     assert result["status"] == "UNRESOLVED"
     assert "order-state mapping" in result["reason"].lower()
+@pytest.mark.parametrize("entries", [None, (), [], (0, 0), (0, True), ("IN", "INOUT")])
+def test_invalid_opening_deal_entry_mapping_stays_unresolved(entries):
+    result = reconcile_attempt(
+        ATTEMPT, evidence(), ACCOUNT, 88001,
+        ORDER_TYPES, ORDER_STATES, entries,
+    )
+    assert result["status"] == "UNRESOLVED"
+    assert "opening-deal entry mapping" in result["reason"].lower()
 
 
 def test_filled_order_missing_position_id_stays_unresolved():
@@ -100,4 +169,63 @@ def test_filled_order_missing_position_id_stays_unresolved():
 def test_order_position_id_mismatch_stays_unresolved():
     data = evidence()
     data["orders"][0]["position_id"] = 123
+    assert reconcile(data)["status"] == "UNRESOLVED"
+@pytest.mark.parametrize("state", [2, 5, 6])
+def test_terminal_order_with_linked_opening_deal_stays_unresolved(state):
+    data = evidence(state=4)
+    data["orders"][0]["state"] = state
+    assert reconcile(data)["status"] == "UNRESOLVED"
+def test_multiple_opening_deals_with_matching_total_volume_reconcile():
+    data = evidence()
+    data["deals"] = [
+        dict(data["deals"][0], ticket=888, volume=0.004),
+        dict(data["deals"][0], ticket=889, volume=0.006),
+    ]
+    result = reconcile(data)
+    assert result["status"] == "FILLED"
+    assert result["filled_lots"] == pytest.approx(0.01)
+    assert result["deal_id"] == "888,889"
+    assert result["position_id"] == "999"
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("symbol", "OTHER"),
+        ("magic", 123),
+        ("type", 1),
+        ("entry", 1),
+    ],
+)
+def test_linked_opening_deal_conflicting_fields_stay_unresolved(field, value):
+    data = evidence()
+    data["deals"][0][field] = value
+    assert reconcile(data)["status"] == "UNRESOLVED"
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("ticket", None),
+        ("ticket", True),
+        ("ticket", ""),
+        ("position_id", None),
+        ("position_id", True),
+        ("position_id", ""),
+    ],
+)
+def test_linked_opening_deal_invalid_identifiers_stay_unresolved(field, value):
+    data = evidence()
+    data["deals"][0][field] = value
+    assert reconcile(data)["status"] == "UNRESOLVED"
+@pytest.mark.parametrize(
+    "volume",
+    [None, True, 0, -0.01, float("nan"), float("inf")],
+)
+def test_linked_opening_deal_invalid_volume_stays_unresolved(volume):
+    data = evidence()
+    data["deals"][0]["volume"] = volume
+    assert reconcile(data)["status"] == "UNRESOLVED"
+def test_multiple_opening_deals_with_conflicting_positions_stay_unresolved():
+    data = evidence()
+    data["deals"] = [
+        dict(data["deals"][0], ticket=888, volume=0.005, position_id=999),
+        dict(data["deals"][0], ticket=889, volume=0.005, position_id=1000),
+    ]
     assert reconcile(data)["status"] == "UNRESOLVED"

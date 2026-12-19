@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -77,6 +78,13 @@ def _validate_evidence(evidence: dict[str, Any], expected_account: dict[str, Any
     if not isinstance(expected_account, dict) or not isinstance(evidence.get("account"), dict):
         raise ValueError("Account identity evidence is missing.")
     account = evidence["account"]
+    observed_login = account.get("login")
+    if (
+        not isinstance(observed_login, int)
+        or isinstance(observed_login, bool)
+        or observed_login <= 0
+    ):
+        raise ValueError("Broker account login must be a positive integer.")
     for field in ("server", "login", "trade_mode"):
         if field not in expected_account or field not in account:
             raise ValueError(f"Missing account identity field: {field}")
@@ -143,11 +151,46 @@ def _find_matching_order_mt5(attempt: dict[str, Any], orders: list[dict[str, Any
     return matches[0]
 
 
-def normalize_mt5_snapshot(snapshot: dict[str, Any], demo_trade_mode: int) -> dict[str, Any]:
-    """Normalize a successfully retrieved MT5 demo snapshot."""
+def normalize_mt5_snapshot(
+    snapshot: dict[str, Any],
+    demo_trade_mode: int,
+    *,
+    max_age_seconds: int = 120,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Normalize a recent MT5 demo snapshot; reject missing, stale or future timestamps."""
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("account"), dict):
         raise ValueError("MT5 snapshot or account identity is missing.")
+    checked_at = snapshot.get("checked_at")
+    if not isinstance(checked_at, str) or not checked_at.strip():
+        raise ValueError("MT5 snapshot timestamp is missing.")
+    try:
+        captured = datetime.fromisoformat(checked_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("MT5 snapshot timestamp is invalid.") from exc
+    if captured.tzinfo is None or captured.utcoffset() is None:
+        raise ValueError("MT5 snapshot timestamp must include a timezone.")
+    if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or max_age_seconds <= 0:
+        raise ValueError("Snapshot maximum age must be a positive integer.")
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        raise ValueError("Snapshot validation time must include a timezone.")
+    age = (reference - captured.astimezone(timezone.utc)).total_seconds()
+    if age < -30:
+        raise ValueError("MT5 snapshot timestamp is in the future.")
+    if age > max_age_seconds:
+        raise ValueError("MT5 snapshot is stale.")
     account = snapshot["account"]
+    server = account.get("server")
+    login = account.get("login")
+    if not isinstance(server, str) or not server.strip():
+        raise ValueError("MT5 snapshot server identity is missing or invalid.")
+    if (
+        not isinstance(login, int)
+        or isinstance(login, bool)
+        or login <= 0
+    ):
+        raise ValueError("MT5 snapshot login must be a positive integer.")
     if account.get("trade_mode") != demo_trade_mode:
         raise ValueError("MT5 snapshot is not from the expected demo trade mode.")
     for field in ("orders", "opening_deals", "positions"):
@@ -160,7 +203,7 @@ def normalize_mt5_snapshot(snapshot: dict[str, Any], demo_trade_mode: int) -> di
             "login": account.get("login"),
             "trade_mode": "DEMO",
         },
-        "checked_at": snapshot.get("checked_at"),
+        "checked_at": captured.astimezone(timezone.utc).isoformat(),
         "orders": snapshot["orders"],
         "deals": snapshot["opening_deals"],
         "positions": snapshot["positions"],
@@ -209,6 +252,18 @@ def reconcile_attempt(
                 "MT5 order-state mapping must contain unique integer constants."
             )
 
+        if (
+            not isinstance(opening_deal_entries, (tuple, list))
+            or not opening_deal_entries
+            or any(
+                not isinstance(value, int) or isinstance(value, bool)
+                for value in opening_deal_entries
+            )
+            or len(set(opening_deal_entries)) != len(opening_deal_entries)
+        ):
+            raise ValueError(
+                "MT5 opening-deal entry mapping must contain unique integer constants."
+            )
         matches = []
         for order in evidence["orders"]:
             if not isinstance(order, dict):
@@ -249,6 +304,18 @@ def reconcile_attempt(
             }
         if state != "FILLED":
             return _unresolved("Broker order is not in a conclusive terminal state.")
+        initial_volume = order.get("volume_initial")
+        remaining_volume = order.get("volume_current")
+        if not _same_volume(initial_volume, a["requested_lots"]):
+            return _unresolved("Broker order initial volume does not equal requested volume.")
+        try:
+            remaining_volume = _number(remaining_volume)
+        except ValueError:
+            return _unresolved("Broker order remaining volume is missing or invalid.")
+        if remaining_volume < 0 or not math.isclose(
+            remaining_volume, 0.0, rel_tol=0.0, abs_tol=1e-8
+        ):
+            return _unresolved("Filled broker order has nonzero remaining volume.")
         if not linked:
             return _unresolved("Filled order has no linked opening-deal evidence.")
 
@@ -262,8 +329,20 @@ def reconcile_attempt(
                 or deal.get("entry") not in opening_deal_entries):
                 return _unresolved("Linked deal has conflicting symbol, magic, side, or entry.")
             amount = _number(deal.get("volume"))
-            if amount <= 0 or deal.get("ticket") is None or deal.get("position_id") is None:
-                return _unresolved("Linked opening deal has invalid volume or missing IDs.")
+            deal_ticket = deal.get("ticket")
+            deal_position_id = deal.get("position_id")
+            invalid_deal_ticket = (
+                deal_ticket is None
+                or isinstance(deal_ticket, bool)
+                or (isinstance(deal_ticket, str) and not deal_ticket.strip())
+            )
+            invalid_position_id = (
+                deal_position_id is None
+                or isinstance(deal_position_id, bool)
+                or (isinstance(deal_position_id, str) and not deal_position_id.strip())
+            )
+            if amount <= 0 or invalid_deal_ticket or invalid_position_id:
+                return _unresolved("Linked opening deal has invalid volume or identifiers.")
             volume += amount
             deal_ids.append(str(deal["ticket"]))
             position_ids.add(str(deal["position_id"]))
