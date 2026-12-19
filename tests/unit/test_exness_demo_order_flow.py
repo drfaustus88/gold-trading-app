@@ -9,6 +9,8 @@ from gold_trader.execution.exness_mt5 import ExnessConfig, ExnessMT5Broker
 
 class FakeMT5:
     ACCOUNT_TRADE_MODE_DEMO = 0
+    POSITION_TYPE_BUY = 0
+    POSITION_TYPE_SELL = 1
     TRADE_ACTION_DEAL = 1
     ORDER_TYPE_BUY = 0
     ORDER_TYPE_SELL = 1
@@ -18,17 +20,19 @@ class FakeMT5:
     ORDER_FILLING_RETURN = 2
     TRADE_RETCODE_DONE = 10009
     TRADE_RETCODE_DONE_PARTIAL = 10010
+    TRADE_RETCODE_REJECT = 10006
 
     def __init__(self, *, login=123456, server="Exness-MT5Trial9",
-                 check_retcode=0, send_result=None):
+                 check_retcode=0, send_result="default", send_error=None):
         self.account = SimpleNamespace(
             login=login, server=server, trade_mode=self.ACCOUNT_TRADE_MODE_DEMO
         )
         self.check_retcode = check_retcode
-        self.send_result = send_result or SimpleNamespace(
+        self.send_result = (SimpleNamespace(
             retcode=self.TRADE_RETCODE_DONE, price=2501.2, volume=0.01,
-            order=777, deal=888
-        )
+            order=777, deal=888, position=999
+        ) if send_result == "default" else send_result)
+        self.send_error = send_error
         self.sent = []
         self.checked = []
 
@@ -44,6 +48,8 @@ class FakeMT5:
 
     def order_send(self, request):
         self.sent.append(request)
+        if self.send_error:
+            raise self.send_error
         return self.send_result
 
     def symbol_info(self, symbol):
@@ -82,6 +88,8 @@ def test_demo_order_is_submitted_after_account_and_order_check(monkeypatch):
     assert order.id == "777"
     assert order.filled_price == pytest.approx(2501.2)
     assert order.quantity == pytest.approx(0.01)
+    assert order.deal_id == "888"
+    assert order.position_id == "999"
     assert len(mt5.checked) == 1
     assert len(mt5.sent) == 1
     assert mt5.sent[0]["sl"] == 2490.0
@@ -135,4 +143,392 @@ def test_invalid_mt5_fill_details_are_not_recorded(monkeypatch, price, volume):
     broker = make_broker(monkeypatch, mt5)
     order = broker.place_order(make_order())
 
+    assert order.status is OrderStatus.UNKNOWN
+
+
+
+def test_order_send_none_is_unknown_not_rejected(monkeypatch):
+    mt5 = FakeMT5(send_result=None)
+    broker = make_broker(monkeypatch, mt5)
+    order = broker.place_order(make_order())
+    assert order.status is OrderStatus.UNKNOWN
+    assert order.submission_attempted is True
+    assert len(mt5.sent) == 1
+
+
+def test_order_send_exception_is_unknown_not_rejected(monkeypatch):
+    mt5 = FakeMT5(send_error=TimeoutError("terminal response timed out"))
+    broker = make_broker(monkeypatch, mt5)
+    order = broker.place_order(make_order())
+    assert order.status is OrderStatus.UNKNOWN
+    assert order.submission_attempted is True
+    assert len(mt5.sent) == 1
+
+
+def test_explicit_broker_rejection_is_rejected(monkeypatch):
+    result = SimpleNamespace(retcode=FakeMT5.TRADE_RETCODE_REJECT, price=0.0, volume=0.0)
+    mt5 = FakeMT5(send_result=result)
+    broker = make_broker(monkeypatch, mt5)
+    order = broker.place_order(make_order())
     assert order.status is OrderStatus.REJECTED
+
+
+def test_success_retcode_without_broker_ids_remains_unknown(monkeypatch):
+    result = SimpleNamespace(
+        retcode=FakeMT5.TRADE_RETCODE_DONE,
+        price=2501.2, volume=0.01, order=0, deal=0
+    )
+    mt5 = FakeMT5(send_result=result)
+    broker = make_broker(monkeypatch, mt5)
+    order = broker.place_order(make_order())
+    assert order.status is OrderStatus.UNKNOWN
+
+
+def test_positions_none_is_query_failure_not_empty_positions(monkeypatch):
+    mt5 = FakeMT5()
+    mt5.positions_get = lambda: None
+    mt5.last_error = lambda: (-1, "connection lost")
+    broker = make_broker(monkeypatch, mt5)
+    with pytest.raises(RuntimeError, match="positions query unavailable"):
+        broker.get_positions()
+
+
+
+def _position_row(**overrides):
+    values = {
+        "symbol": "XAUUSDm",
+        "type": FakeMT5.POSITION_TYPE_BUY,
+        "volume": 0.02,
+        "price_open": 2500.5,
+        "time": 1760000000,
+        "sl": 0.0,
+        "tp": 0.0,
+        "profit": -1.25,
+        "ticket": 12345,
+        "identifier": 67890,
+        "magic": 88001,
+    }
+    values.update(overrides)
+    return type("PositionRow", (), values)()
+
+
+def test_get_positions_maps_buy_and_sell_records(monkeypatch):
+    mt5 = FakeMT5()
+    mt5.positions_get = lambda: [
+        _position_row(),
+        _position_row(
+            type=FakeMT5.POSITION_TYPE_SELL,
+            ticket=12346,
+            identifier=67891,
+        ),
+    ]
+    broker = make_broker(monkeypatch, mt5)
+
+    positions = broker.get_positions()
+
+    assert len(positions) == 2
+    assert positions[0].side == Side.BUY
+    assert positions[1].side == Side.SELL
+    assert positions[0].symbol == "XAUUSDm"
+    assert positions[0].quantity == 0.02
+    assert positions[0].entry_price == 2500.5
+    assert positions[0].entry_time.tzinfo is not None
+    assert positions[0].stop_loss is None
+    assert positions[0].take_profit is None
+    assert positions[0].unrealized_pnl == -1.25
+    assert positions[0].ticket == "12345"
+    assert positions[0].identifier == "67890"
+    assert positions[0].magic == 88001
+
+
+def test_get_positions_rejects_future_timestamp(monkeypatch):
+    mt5 = FakeMT5()
+    mt5.positions_get = lambda: [
+        _position_row(time=datetime.now(timezone.utc).timestamp() + 31)
+    ]
+    broker = make_broker(monkeypatch, mt5)
+
+    with pytest.raises(RuntimeError, match="future-dated position timestamp"):
+        broker.get_positions()
+
+
+def test_get_positions_rejects_unknown_position_type(monkeypatch):
+    mt5 = FakeMT5()
+    mt5.positions_get = lambda: [_position_row(type=99)]
+    broker = make_broker(monkeypatch, mt5)
+
+    with pytest.raises(RuntimeError, match="unknown position type"):
+        broker.get_positions()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("symbol", ""),
+        ("volume", 0),
+        ("volume", float("nan")),
+        ("price_open", -1),
+        ("price_open", float("inf")),
+        ("time", float("nan")),
+        ("time", 1e100),
+        ("sl", -1),
+        ("tp", float("nan")),
+        ("profit", float("inf")),
+        ("ticket", "not-a-ticket"),
+        ("identifier", -5),
+        ("magic", -1),
+        ("magic", "invalid"),
+    ],
+)
+def test_get_positions_rejects_malformed_position_fields(
+    monkeypatch, field, value
+):
+    mt5 = FakeMT5()
+    mt5.positions_get = lambda: [_position_row(**{field: value})]
+    broker = make_broker(monkeypatch, mt5)
+
+    with pytest.raises(RuntimeError, match="invalid position|malformed position|position record"):
+        broker.get_positions()
+
+
+def test_submission_snapshot_requires_all_mt5_history_sources(monkeypatch):
+    mt5 = FakeMT5()
+    mt5.positions_get = lambda: []
+    mt5.history_deals_get = lambda since, until: []
+    mt5.history_orders_get = lambda since, until: None
+    mt5.last_error = lambda: (-1, "history unavailable")
+    broker = make_broker(monkeypatch, mt5)
+    with pytest.raises(RuntimeError, match="order history unavailable"):
+        broker.get_submission_snapshot(datetime.now(timezone.utc))
+
+def test_submission_snapshot_success_filters_and_preserves_evidence(monkeypatch):
+    mt5 = FakeMT5()
+    mt5.DEAL_ENTRY_IN = 0
+    mt5.DEAL_ENTRY_OUT = 1
+    mt5.DEAL_ENTRY_INOUT = 2
+    position = SimpleNamespace(
+        ticket=999, identifier=999, symbol="XAUUSDm", type=0,
+        volume=0.01, price_open=2501.2, sl=2490.0, tp=2530.0,
+        time=datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc),
+        magic=88001, comment="gdr-test-position"
+    )
+    wrong_position = SimpleNamespace(**{
+        **vars(position), "ticket": 1000, "magic": 99999
+    })
+    opening_deal = SimpleNamespace(
+        ticket=888, order=777, position_id=999, entry=0, type=0,
+        volume=0.01, price=2501.2, time=1765792800,
+        magic=88001, comment="gdr-test-entry", symbol="XAUUSDm"
+    )
+    reversal_deal = SimpleNamespace(
+        **{**vars(opening_deal), "ticket": 889, "entry": 2}
+    )
+    closing_deal = SimpleNamespace(
+        **{**vars(opening_deal), "ticket": 890, "entry": 1}
+    )
+    wrong_magic_deal = SimpleNamespace(
+        **{**vars(opening_deal), "ticket": 891, "magic": 99999}
+    )
+    wrong_symbol_deal = SimpleNamespace(
+        **{**vars(opening_deal), "ticket": 892, "symbol": "EURUSD"}
+    )
+    order = SimpleNamespace(
+        ticket=777, position_id=999, type=0, state=4,
+        volume_initial=0.01, volume_current=0.0, price_open=2501.2,
+        sl=2490.0, tp=2530.0,
+        time_setup=datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc),
+        magic=88001, comment="gdr-test-order", symbol="XAUUSDm"
+    )
+    wrong_magic_order = SimpleNamespace(
+        **{**vars(order), "ticket": 778, "magic": 99999}
+    )
+    wrong_symbol_order = SimpleNamespace(
+        **{**vars(order), "ticket": 779, "symbol": "EURUSD"}
+    )
+    mt5.positions_get = lambda: [position, wrong_position]
+    mt5.history_deals_get = lambda since, until: [
+        opening_deal, reversal_deal, closing_deal,
+        wrong_magic_deal, wrong_symbol_deal
+    ]
+    mt5.history_orders_get = lambda since, until: [
+        order, wrong_magic_order, wrong_symbol_order
+    ]
+    broker = make_broker(monkeypatch, mt5)
+    snapshot = broker.get_submission_snapshot(datetime.now(timezone.utc))
+    assert snapshot["account"] == {
+        "login": 123456,
+        "server": "Exness-MT5Trial9",
+        "trade_mode": mt5.ACCOUNT_TRADE_MODE_DEMO,
+    }
+    assert snapshot["checked_at"]
+    assert [row["ticket"] for row in snapshot["positions"]] == [999]
+    assert [row["ticket"] for row in snapshot["opening_deals"]] == [888, 889]
+    assert [row["ticket"] for row in snapshot["orders"]] == [777]
+    deal = snapshot["opening_deals"][0]
+    assert deal["order"] == 777
+    assert deal["position_id"] == 999
+    assert deal["volume"] == 0.01
+    assert deal["magic"] == 88001
+    assert deal["comment"] == "gdr-test-entry"
+    saved_order = snapshot["orders"][0]
+    assert saved_order["ticket"] == 777
+    assert saved_order["position_id"] == 999
+    assert saved_order["volume_initial"] == 0.01
+    assert saved_order["magic"] == 88001
+    assert saved_order["comment"] == "gdr-test-order"
+    assert saved_order["time_setup"] == order.time_setup.isoformat()
+@pytest.mark.parametrize(
+    "account",
+    [
+        None,
+        SimpleNamespace(login=123456, server="Wrong-Server", trade_mode=0),
+        SimpleNamespace(login=999999, server="Exness-MT5Trial9", trade_mode=0),
+        SimpleNamespace(login=123456, server="Exness-MT5Trial9", trade_mode=1),
+    ],
+    ids=["missing-account", "wrong-server", "wrong-login", "non-demo-account"],
+)
+def test_submission_snapshot_rejects_unverified_account(monkeypatch, account):
+    mt5 = FakeMT5()
+    mt5.account = account
+    mt5.positions_get = lambda: []
+    mt5.history_deals_get = lambda since, until: []
+    mt5.history_orders_get = lambda since, until: []
+    broker = make_broker(monkeypatch, mt5)
+    with pytest.raises(RuntimeError, match="account identity could not be verified"):
+        broker.get_submission_snapshot(datetime.now(timezone.utc))
+@pytest.mark.parametrize(
+    ("unavailable_source", "message"),
+    [
+        ("positions_get", "positions unavailable during reconciliation"),
+        ("history_deals_get", "deal history unavailable during reconciliation"),
+        ("history_orders_get", "order history unavailable during reconciliation"),
+    ],
+)
+def test_submission_snapshot_rejects_each_unavailable_evidence_source(
+    monkeypatch, unavailable_source, message
+):
+    mt5 = FakeMT5()
+    mt5.positions_get = lambda: []
+    mt5.history_deals_get = lambda since, until: []
+    mt5.history_orders_get = lambda since, until: []
+    setattr(mt5, unavailable_source, lambda *args: None)
+    mt5.last_error = lambda: (-1, "simulated query failure")
+    broker = make_broker(monkeypatch, mt5)
+    with pytest.raises(RuntimeError, match=message):
+        broker.get_submission_snapshot(datetime.now(timezone.utc))
+
+class _ConnectLifecycleMT5:
+    ACCOUNT_TRADE_MODE_DEMO = 0
+
+    def __init__(self, *, initialize_result=True, account=None, account_error=None, initialize_error=None, shutdown_error=None):
+        self.initialize_result = initialize_result
+        self.account = account or SimpleNamespace(
+            server="Exness-MT5Trial9", login=123456, trade_mode=0
+        )
+        self.account_error = account_error
+        self.initialize_error = initialize_error
+        self.shutdown_error = shutdown_error
+        self.shutdown_calls = 0
+
+    def initialize(self, *args):
+        if self.initialize_error is not None:
+            raise self.initialize_error
+        return self.initialize_result
+
+    def shutdown(self):
+        self.shutdown_calls += 1
+        if self.shutdown_error is not None:
+            raise self.shutdown_error
+        return True
+
+    def last_error(self):
+        return (1, "initialization failed")
+
+    def account_info(self):
+        if self.account_error:
+            raise self.account_error
+        return self.account
+
+
+def _connect_test_config():
+    return ExnessConfig(
+        login=123456, password="test-only", server="Exness-MT5Trial9",
+        symbol="XAUUSDm", enable_demo_trading=True
+    )
+
+
+def test_connect_shuts_down_when_initialization_raises(monkeypatch):
+    original = RuntimeError("initialize exploded")
+    mt5 = _ConnectLifecycleMT5(initialize_error=original)
+    monkeypatch.setattr(
+        ExnessMT5Broker, "_load_package", staticmethod(lambda: mt5)
+    )
+
+    with pytest.raises(RuntimeError, match="initialize exploded") as caught:
+        ExnessMT5Broker(_connect_test_config())
+
+    assert caught.value is original
+    assert mt5.shutdown_calls == 1
+
+
+def test_connect_preserves_initialization_error_when_shutdown_raises(monkeypatch):
+    original = RuntimeError("initialize exploded")
+    mt5 = _ConnectLifecycleMT5(
+        initialize_error=original,
+        shutdown_error=OSError("shutdown exploded"),
+    )
+    monkeypatch.setattr(
+        ExnessMT5Broker, "_load_package", staticmethod(lambda: mt5)
+    )
+
+    with pytest.raises(RuntimeError, match="initialize exploded") as caught:
+        ExnessMT5Broker(_connect_test_config())
+
+    assert caught.value is original
+    assert mt5.shutdown_calls == 1
+
+
+def test_connect_shuts_down_when_account_info_raises(monkeypatch):
+    mt5 = _ConnectLifecycleMT5(
+        account_error=RuntimeError("account info exploded")
+    )
+    monkeypatch.setattr(
+        ExnessMT5Broker, "_load_package", staticmethod(lambda: mt5)
+    )
+
+    with pytest.raises(RuntimeError, match="account info exploded"):
+        ExnessMT5Broker(_connect_test_config())
+
+    assert mt5.shutdown_calls == 1
+
+
+def test_connect_shuts_down_when_account_property_raises(monkeypatch):
+    class RaisingAccount:
+        login = 123456
+        trade_mode = 0
+
+        @property
+        def server(self):
+            raise ValueError("server property exploded")
+
+    mt5 = _ConnectLifecycleMT5(account=RaisingAccount())
+    monkeypatch.setattr(
+        ExnessMT5Broker, "_load_package", staticmethod(lambda: mt5)
+    )
+
+    with pytest.raises(ValueError, match="server property exploded"):
+        ExnessMT5Broker(_connect_test_config())
+
+    assert mt5.shutdown_calls == 1
+
+
+def test_connect_shuts_down_when_initialization_fails(monkeypatch):
+    mt5 = _ConnectLifecycleMT5(initialize_result=False)
+    monkeypatch.setattr(
+        ExnessMT5Broker, "_load_package", staticmethod(lambda: mt5)
+    )
+
+    with pytest.raises(RuntimeError, match="MT5 did not start"):
+        ExnessMT5Broker(_connect_test_config())
+
+    assert mt5.shutdown_calls == 1
