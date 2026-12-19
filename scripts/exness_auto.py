@@ -11,6 +11,7 @@ import json
 import math
 import os
 import time
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -350,6 +351,85 @@ def record_account_snapshot(broker, bar_timestamp: str,
     })
 
 
+STOP_FILE = Path("data/STOP")
+DEFAULT_MAX_SPREAD = 0.50      # quote units (USD per oz for XAUUSD)
+DEFAULT_MAX_LOTS = 0.01        # absolute per-order cap, independent of risk sizing
+MAX_BAR_AGE = timedelta(minutes=90)  # measured from the closed H1 bar's open time
+
+
+@dataclass(frozen=True)
+class ExecutionGuardLimits:
+    max_spread: float = DEFAULT_MAX_SPREAD
+    max_lots: float = DEFAULT_MAX_LOTS
+    max_bar_age: timedelta = MAX_BAR_AGE
+
+
+def _positive_env_float(env, name: str, default: float) -> float:
+    raw = env.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be a positive finite number.") from exc
+    if not math.isfinite(value) or value <= 0:
+        raise RuntimeError(f"{name} must be a positive finite number.")
+    return value
+
+
+def load_execution_guard_limits(env=None) -> ExecutionGuardLimits:
+    """Read guard limits from the environment; invalid values stop startup."""
+    env = os.environ if env is None else env
+    return ExecutionGuardLimits(
+        max_spread=_positive_env_float(env, "EXNESS_MAX_SPREAD", DEFAULT_MAX_SPREAD),
+        max_lots=_positive_env_float(env, "EXNESS_MAX_LOTS", DEFAULT_MAX_LOTS),
+    )
+
+
+def kill_switch_active(path: Path = STOP_FILE) -> bool:
+    """True while the operator's stop file exists; blocks new orders only."""
+    return Path(path).exists()
+
+
+def _finite_positive(value) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value) and value > 0
+    except OverflowError:
+        return False
+
+
+def pre_submit_block_reason(*, stamp, now, bid, ask, limits: ExecutionGuardLimits,
+                            stop_file: Path = STOP_FILE) -> str | None:
+    """Return why a new order must not be sent, or None when every guard passes."""
+    if kill_switch_active(stop_file):
+        return f"kill switch file present ({stop_file})"
+    if not isinstance(stamp, datetime) or stamp.tzinfo is None:
+        return "bar timestamp is missing or not timezone-aware"
+    age = now - stamp
+    if age < timedelta(0):
+        return "bar timestamp is in the future"
+    if age > limits.max_bar_age:
+        return f"stale bar: opened {age} ago (limit {limits.max_bar_age})"
+    if not _finite_positive(bid) or not _finite_positive(ask):
+        return "invalid bid/ask quote"
+    spread = ask - bid
+    if spread < 0:
+        return "crossed quote (ask below bid)"
+    if spread > limits.max_spread:
+        return f"spread {spread:.3f} exceeds limit {limits.max_spread:.3f}"
+    return None
+
+
+def apply_lot_cap(lots: float, limits: ExecutionGuardLimits) -> float:
+    """Never exceed the absolute lot cap; unusable input becomes zero lots."""
+    if not _finite_positive(lots):
+        return 0.0
+    return min(float(lots), limits.max_lots)
+
+
+
 def _run_with_broker_cleanup(broker, runner) -> None:
     try:
         runner()
@@ -371,6 +451,7 @@ def _main_locked() -> None:
     def run_session() -> None:
         strategy = RSIMeanReversion(symbol=broker.config.symbol)
         risk = RiskManager(max_risk_per_trade=0.0075, max_daily_drawdown=0.03, max_open_positions=1)
+        limits = load_execution_guard_limits()
         last_bar = None
         history_seeded = False
         demo_enabled = config.enable_demo_trading
@@ -379,6 +460,8 @@ def _main_locked() -> None:
         print("MODE:", "AUTOMATIC DEMO EXECUTION" if demo_enabled else "SIGNAL MONITOR / DRY-RUN")
         if demo_enabled:
             print("DEMO SAFETY: verified demo account only; max risk 0.75%; max positions 1; daily drawdown stop 3%.")
+            print("EXECUTION GUARDS: max spread", limits.max_spread, "| max lots", limits.max_lots,
+                  "| max bar age", limits.max_bar_age, "| stop file", STOP_FILE)
 
         while True:
             try:
@@ -453,6 +536,7 @@ def _main_locked() -> None:
                     print("RISK BLOCKED: risk budget is below broker minimum volume.")
                     time.sleep(20)
                     continue
+                lots = apply_lot_cap(lots, limits)
 
                 print(
                     "APPROVED RSI SIGNAL:", signal.side.value,
@@ -463,6 +547,14 @@ def _main_locked() -> None:
                 )
                 if not demo_enabled:
                     print("DRY-RUN: demo execution switch is off; no order sent.")
+                    time.sleep(20)
+                    continue
+
+                block_reason = pre_submit_block_reason(
+                    stamp=stamp, now=datetime.now(timezone.utc), bid=bid, ask=ask, limits=limits,
+                )
+                if block_reason:
+                    print("EXECUTION GUARD BLOCKED:", block_reason)
                     time.sleep(20)
                     continue
 
@@ -563,7 +655,7 @@ def _main_locked() -> None:
                 print("FAIL-CLOSED:", str(exc))
             except Exception as exc:
                 # Unexpected errors must stop this iteration, never bypass risk gates.
-                print("UNEXPECTED ERROR â€” no retry/order this cycle:", repr(exc))
+                print("UNEXPECTED ERROR - no retry/order this cycle:", repr(exc))
             time.sleep(20)
     _run_with_broker_cleanup(broker, run_session)
 
