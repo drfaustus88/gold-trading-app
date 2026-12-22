@@ -64,6 +64,7 @@ def make_broker(monkeypatch, mt5):
         symbol="XAUUSDm", enable_demo_trading=True
     )
     broker._mt5 = mt5
+    broker._pre_submit_guard = lambda: False
     monkeypatch.setattr(broker, "_prepare_symbol", lambda symbol: None)
     monkeypatch.setattr(broker, "_lots_for", lambda symbol, lots: lots)
     monkeypatch.setattr(broker, "_filling", lambda symbol: mt5.ORDER_FILLING_FOK)
@@ -94,6 +95,53 @@ def test_demo_order_is_submitted_after_account_and_order_check(monkeypatch):
     assert len(mt5.sent) == 1
     assert mt5.sent[0]["sl"] == 2490.0
     assert mt5.sent[0]["tp"] == 2530.0
+
+
+def test_final_guard_blocks_when_stop_appears_after_order_check(monkeypatch, tmp_path):
+    stop_file = tmp_path / "STOP"
+    mt5 = FakeMT5()
+    broker = make_broker(monkeypatch, mt5)
+    original_order_check = mt5.order_check
+
+    def order_check_then_create_stop(request):
+        result = original_order_check(request)
+        stop_file.write_text("stop", encoding="utf-8")
+        return result
+
+    mt5.order_check = order_check_then_create_stop
+    broker._pre_submit_guard = lambda: stop_file.exists()
+    order = broker.place_order(make_order())
+
+    assert order.status is OrderStatus.REJECTED
+    assert order.submission_attempted is False
+    assert len(mt5.checked) == 1
+    assert mt5.sent == []
+
+
+def test_missing_final_guard_fails_closed(monkeypatch):
+    mt5 = FakeMT5()
+    broker = make_broker(monkeypatch, mt5)
+    broker._pre_submit_guard = None
+    order = broker.place_order(make_order())
+
+    assert order.status is OrderStatus.REJECTED
+    assert order.submission_attempted is False
+    assert mt5.sent == []
+
+
+def test_final_guard_exception_fails_closed(monkeypatch):
+    mt5 = FakeMT5()
+    broker = make_broker(monkeypatch, mt5)
+
+    def broken_guard():
+        raise PermissionError("cannot inspect STOP")
+
+    broker._pre_submit_guard = broken_guard
+    order = broker.place_order(make_order())
+
+    assert order.status is OrderStatus.REJECTED
+    assert order.submission_attempted is False
+    assert mt5.sent == []
 
 
 def test_wrong_configured_login_rejects_without_order_send(monkeypatch):

@@ -387,8 +387,19 @@ def load_execution_guard_limits(env=None) -> ExecutionGuardLimits:
 
 
 def kill_switch_active(path: Path = STOP_FILE) -> bool:
-    """True while the operator's stop file exists; blocks new orders only."""
-    return Path(path).exists()
+    """Fail closed if the STOP directory or path cannot be inspected."""
+    stop_path = Path(path)
+    try:
+        stop_path.parent.stat()
+    except OSError:
+        return True
+    try:
+        stop_path.stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def _finite_positive(value) -> bool:
@@ -404,7 +415,7 @@ def pre_submit_block_reason(*, stamp, now, bid, ask, limits: ExecutionGuardLimit
                             stop_file: Path = STOP_FILE) -> str | None:
     """Return why a new order must not be sent, or None when every guard passes."""
     if kill_switch_active(stop_file):
-        return f"kill switch file present ({stop_file})"
+        return f"kill switch active or cannot be inspected ({stop_file})"
     if not isinstance(stamp, datetime) or stamp.tzinfo is None:
         return "bar timestamp is missing or not timezone-aware"
     age = now - stamp
@@ -446,7 +457,10 @@ def _run_with_broker_cleanup(broker, runner) -> None:
 def _main_locked() -> None:
     load_dotenv()
     config = ExnessConfig.from_env()
-    broker = ExnessMT5Broker(config)
+    broker = ExnessMT5Broker(
+        config,
+        pre_submit_guard=lambda: kill_switch_active(STOP_FILE),
+    )
 
     def run_session() -> None:
         strategy = RSIMeanReversion(symbol=broker.config.symbol)
@@ -628,13 +642,13 @@ def _main_locked() -> None:
                             "symbol": signal.symbol,
                             "side": signal.side.value,
                             "requested_lots": float(lots),
-                            "reason": "MT5 preflight validation rejected the order before broker submission.",
+                            "reason": "A pre-submission safety check rejected the order before broker submission.",
                             "order_id": None,
                             "deal_id": None,
                             "position_id": None,
                             "submission_attempted": False,
                         })
-                        print("MT5 preflight rejection; no broker submission was attempted.")
+                        print("Pre-submission safety rejection; no broker submission was attempted.")
                     else:
                         print("MT5 broker rejection after submission: execution lock retained for independent reconciliation.")
                 else:

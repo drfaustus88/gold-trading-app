@@ -69,6 +69,25 @@ def test_kill_switch_file_blocks_orders(tmp_path):
 
 def test_kill_switch_absent_does_not_block(tmp_path):
     assert kill_switch_active(tmp_path / "STOP") is False
+def test_kill_switch_missing_parent_directory_fails_closed(tmp_path):
+    stop_file = tmp_path / "missing-data" / "STOP"
+    assert kill_switch_active(stop_file) is True
+
+
+def test_kill_switch_filesystem_error_fails_closed(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    stop_file = tmp_path / "STOP"
+    original_stat = Path.stat
+
+    def failing_stat(self, *args, **kwargs):
+        if self == stop_file:
+            raise PermissionError("STOP inspection denied")
+        return original_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", failing_stat)
+    assert kill_switch_active(stop_file) is True
+    assert "kill switch" in check(tmp_path)
 
 
 def test_kill_switch_is_checked_before_every_other_guard(tmp_path):

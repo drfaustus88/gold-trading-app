@@ -12,6 +12,7 @@ import os
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from collections.abc import Callable
 
 from gold_trader.core.models import Bar, Order, OrderStatus, Position, Side
 from gold_trader.execution.broker import Broker
@@ -62,8 +63,13 @@ class ExnessConfig:
 class ExnessMT5Broker(Broker):
     """Read market/account data and support explicitly enabled demo-only orders."""
 
-    def __init__(self, config: ExnessConfig) -> None:
+    def __init__(
+        self,
+        config: ExnessConfig,
+        pre_submit_guard: Callable[[], bool] | None = None,
+    ) -> None:
         self.config = config
+        self._pre_submit_guard = pre_submit_guard
         self._mt5 = self._load_package()
         self._connect()
 
@@ -190,6 +196,19 @@ class ExnessMT5Broker(Broker):
         except Exception:
             # Everything above order_send is preflight: no broker submission
             # has been attempted, so this is a definite local rejection.
+            order.status = OrderStatus.REJECTED
+            return order
+
+        # Final kill-switch check immediately before the broker boundary.
+        guard = getattr(self, "_pre_submit_guard", None)
+        if guard is None:
+            order.status = OrderStatus.REJECTED
+            return order
+        try:
+            if guard():
+                order.status = OrderStatus.REJECTED
+                return order
+        except Exception:
             order.status = OrderStatus.REJECTED
             return order
 
