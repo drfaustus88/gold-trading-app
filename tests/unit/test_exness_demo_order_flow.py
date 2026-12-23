@@ -66,7 +66,6 @@ def make_broker(monkeypatch, mt5):
     broker._mt5 = mt5
     broker._pre_submit_guard = lambda: False
     monkeypatch.setattr(broker, "_prepare_symbol", lambda symbol: None)
-    monkeypatch.setattr(broker, "_lots_for", lambda symbol, lots: lots)
     monkeypatch.setattr(broker, "_filling", lambda symbol: mt5.ORDER_FILLING_FOK)
     return broker
 
@@ -192,7 +191,6 @@ def test_invalid_mt5_fill_details_are_not_recorded(monkeypatch, price, volume):
     order = broker.place_order(make_order())
 
     assert order.status is OrderStatus.UNKNOWN
-
 
 
 def test_order_send_none_is_unknown_not_rejected(monkeypatch):
@@ -349,6 +347,7 @@ def test_submission_snapshot_requires_all_mt5_history_sources(monkeypatch):
     with pytest.raises(RuntimeError, match="order history unavailable"):
         broker.get_submission_snapshot(datetime.now(timezone.utc))
 
+
 def test_submission_snapshot_success_filters_and_preserves_evidence(monkeypatch):
     mt5 = FakeMT5()
     mt5.DEAL_ENTRY_IN = 0
@@ -425,6 +424,8 @@ def test_submission_snapshot_success_filters_and_preserves_evidence(monkeypatch)
     assert saved_order["magic"] == 88001
     assert saved_order["comment"] == "gdr-test-order"
     assert saved_order["time_setup"] == order.time_setup.isoformat()
+
+
 @pytest.mark.parametrize(
     "account",
     [
@@ -444,6 +445,8 @@ def test_submission_snapshot_rejects_unverified_account(monkeypatch, account):
     broker = make_broker(monkeypatch, mt5)
     with pytest.raises(RuntimeError, match="account identity could not be verified"):
         broker.get_submission_snapshot(datetime.now(timezone.utc))
+
+
 @pytest.mark.parametrize(
     ("unavailable_source", "message"),
     [
@@ -580,3 +583,90 @@ def test_connect_shuts_down_when_initialization_fails(monkeypatch):
         ExnessMT5Broker(_connect_test_config())
 
     assert mt5.shutdown_calls == 1
+
+
+@pytest.mark.parametrize(
+    ("volume_min", "volume_max", "volume_step"),
+    [
+        (0.0, 1.0, 0.01),
+        (-0.01, 1.0, 0.01),
+        (0.01, 0.0, 0.01),
+        (0.01, 0.005, 0.01),
+        (0.01, 1.0, 0.0),
+        (0.01, 1.0, float("nan")),
+    ],
+)
+def test_lots_for_rejects_invalid_broker_volume_specs(
+    monkeypatch, volume_min, volume_max, volume_step
+):
+    mt5 = FakeMT5()
+    broker = make_broker(monkeypatch, mt5)
+    monkeypatch.setattr(
+        mt5,
+        "symbol_info",
+        lambda symbol: SimpleNamespace(
+            volume_min=volume_min,
+            volume_max=volume_max,
+            volume_step=volume_step,
+            filling_mode=1,
+        ),
+    )
+    assert broker._lots_for("XAUUSDm", 0.10) == 0.0
+
+
+def test_lots_for_floors_decimal_volume_steps(monkeypatch):
+    mt5 = FakeMT5()
+    broker = make_broker(monkeypatch, mt5)
+    monkeypatch.setattr(
+        mt5,
+        "symbol_info",
+        lambda symbol: SimpleNamespace(
+            volume_min=0.03,
+            volume_max=0.30,
+            volume_step=0.03,
+            filling_mode=1,
+        ),
+    )
+    assert broker._lots_for("XAUUSDm", 0.10) == pytest.approx(0.09)
+
+
+def test_lots_for_returns_zero_below_broker_minimum(monkeypatch):
+    mt5 = FakeMT5()
+    broker = make_broker(monkeypatch, mt5)
+    assert broker._lots_for("XAUUSDm", 0.005) == 0.0
+
+
+def test_lots_for_caps_normalized_volume_at_broker_maximum(monkeypatch):
+    mt5 = FakeMT5()
+    broker = make_broker(monkeypatch, mt5)
+    monkeypatch.setattr(
+        mt5,
+        "symbol_info",
+        lambda symbol: SimpleNamespace(
+            volume_min=0.01,
+            volume_max=0.05,
+            volume_step=0.01,
+            filling_mode=1,
+        ),
+    )
+    assert broker._lots_for("XAUUSDm", 0.08) == pytest.approx(0.05)
+
+
+def test_order_above_broker_maximum_is_rejected_without_submission(monkeypatch):
+    mt5 = FakeMT5()
+    broker = make_broker(monkeypatch, mt5)
+    monkeypatch.setattr(
+        mt5,
+        "symbol_info",
+        lambda symbol: SimpleNamespace(
+            volume_min=0.01,
+            volume_max=0.05,
+            volume_step=0.01,
+            filling_mode=1,
+        ),
+    )
+    order = make_order()
+    order.quantity = 0.08
+    result = broker.place_order(order)
+    assert result.status is OrderStatus.REJECTED
+    assert mt5.sent == []

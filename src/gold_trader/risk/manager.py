@@ -34,8 +34,10 @@ class RiskManager:
 
     @staticmethod
     def _finite_number(value: object) -> bool:
+        if isinstance(value, (bool, str, bytes, bytearray)):
+            return False
         try:
-            return not isinstance(value, bool) and math.isfinite(float(value))
+            return math.isfinite(float(value))
         except (TypeError, ValueError, OverflowError):
             return False
 

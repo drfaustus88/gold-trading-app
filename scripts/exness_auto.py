@@ -13,6 +13,7 @@ import os
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -433,11 +434,31 @@ def pre_submit_block_reason(*, stamp, now, bid, ask, limits: ExecutionGuardLimit
     return None
 
 
-def apply_lot_cap(lots: float, limits: ExecutionGuardLimits) -> float:
-    """Never exceed the absolute lot cap; unusable input becomes zero lots."""
-    if not _finite_positive(lots):
+def apply_lot_cap(
+    lots: float,
+    limits: ExecutionGuardLimits,
+    *,
+    volume_min: float,
+    volume_step: float,
+) -> float:
+    """Apply the absolute cap and floor to a valid broker volume step."""
+    if not all(_finite_positive(value) for value in (
+        lots, limits.max_lots, volume_min, volume_step
+    )):
         return 0.0
-    return min(float(lots), limits.max_lots)
+    try:
+        requested = Decimal(str(lots))
+        cap = Decimal(str(limits.max_lots))
+        minimum = Decimal(str(volume_min))
+        step = Decimal(str(volume_step))
+        capped = min(requested, cap)
+        steps = (capped / step).to_integral_value(rounding=ROUND_FLOOR)
+        normalized = steps * step
+        if normalized < minimum:
+            return 0.0
+        return float(normalized)
+    except (InvalidOperation, TypeError, ValueError, ZeroDivisionError, OverflowError):
+        return 0.0
 
 
 
@@ -550,7 +571,13 @@ def _main_locked() -> None:
                     print("RISK BLOCKED: risk budget is below broker minimum volume.")
                     time.sleep(20)
                     continue
-                lots = apply_lot_cap(lots, limits)
+                lots = apply_lot_cap(
+                    lots, limits, volume_min=volume_min, volume_step=volume_step
+                )
+                if lots <= 0:
+                    print("RISK BLOCKED: execution lot cap is below broker minimum volume.")
+                    time.sleep(20)
+                    continue
 
                 print(
                     "APPROVED RSI SIGNAL:", signal.side.value,

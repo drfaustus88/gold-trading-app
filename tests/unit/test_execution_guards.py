@@ -31,6 +31,7 @@ def check(tmp_path, **overrides):
 
 # --- limits from the environment -------------------------------------------
 
+
 def test_limits_default_to_strict_values():
     limits = load_execution_guard_limits({})
     assert limits.max_lots == 0.01
@@ -57,6 +58,7 @@ def test_blank_limit_value_uses_default():
 
 # --- guards -----------------------------------------------------------------
 
+
 def test_all_guards_pass_for_fresh_bar_and_tight_spread(tmp_path):
     assert check(tmp_path) is None
 
@@ -69,6 +71,8 @@ def test_kill_switch_file_blocks_orders(tmp_path):
 
 def test_kill_switch_absent_does_not_block(tmp_path):
     assert kill_switch_active(tmp_path / "STOP") is False
+
+
 def test_kill_switch_missing_parent_directory_fails_closed(tmp_path):
     stop_file = tmp_path / "missing-data" / "STOP"
     assert kill_switch_active(stop_file) is True
@@ -142,21 +146,55 @@ def test_invalid_quotes_block_orders(tmp_path, bid, ask):
 
 # --- lot cap ----------------------------------------------------------------
 
+
 def test_lot_cap_reduces_oversized_orders():
-    assert apply_lot_cap(0.50, LIMITS) == 0.01
+    assert apply_lot_cap(0.50, LIMITS, volume_min=0.01, volume_step=0.01) == 0.01
 
 
 def test_lot_cap_keeps_smaller_orders():
-    assert apply_lot_cap(0.01, ExecutionGuardLimits(max_lots=0.05)) == 0.01
-    assert apply_lot_cap(0.03, ExecutionGuardLimits(max_lots=0.05)) == 0.03
+    assert apply_lot_cap(
+        0.01, ExecutionGuardLimits(max_lots=0.05),
+        volume_min=0.01, volume_step=0.01
+    ) == 0.01
+    assert apply_lot_cap(
+        0.03, ExecutionGuardLimits(max_lots=0.05),
+        volume_min=0.01, volume_step=0.01
+    ) == 0.03
 
 
 @pytest.mark.parametrize("lots", [0, -0.01, float("nan"), float("inf"), None, True, "0.01"])
 def test_lot_cap_turns_unusable_volume_into_zero(lots):
-    assert apply_lot_cap(lots, LIMITS) == 0.0
+    assert apply_lot_cap(
+        lots, LIMITS, volume_min=0.01, volume_step=0.01
+    ) == 0.0
+
+
+def test_lot_cap_floors_to_broker_volume_step():
+    limits = ExecutionGuardLimits(max_lots=0.025)
+    assert apply_lot_cap(
+        0.50, limits, volume_min=0.01, volume_step=0.01
+    ) == 0.02
+
+
+def test_lot_cap_below_broker_minimum_returns_zero():
+    limits = ExecutionGuardLimits(max_lots=0.005)
+    assert apply_lot_cap(
+        0.03, limits, volume_min=0.01, volume_step=0.01
+    ) == 0.0
+
+
+@pytest.mark.parametrize(
+    "volume_min,volume_step",
+    [(0, 0.01), (-0.01, 0.01), (0.01, 0), (0.01, float("nan")), (True, 0.01)],
+)
+def test_lot_cap_rejects_invalid_broker_volume_specs(volume_min, volume_step):
+    assert apply_lot_cap(
+        0.03, LIMITS, volume_min=volume_min, volume_step=volume_step
+    ) == 0.0
 
 
 # --- wiring -----------------------------------------------------------------
+
 
 def test_runner_applies_guards_before_the_journaled_submission():
     """run_session is not directly unit-testable, so protect the wiring itself."""
