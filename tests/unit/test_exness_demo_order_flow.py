@@ -670,3 +670,49 @@ def test_order_above_broker_maximum_is_rejected_without_submission(monkeypatch):
     result = broker.place_order(order)
     assert result.status is OrderStatus.REJECTED
     assert mt5.sent == []
+
+@pytest.mark.parametrize("method", ["get_balance", "get_equity"])
+@pytest.mark.parametrize(
+    "account",
+    [
+        None,
+        SimpleNamespace(login=123456, server="Wrong-Server", trade_mode=0),
+        SimpleNamespace(login=999999, server="Exness-MT5Trial9", trade_mode=0),
+        SimpleNamespace(login=123456, server="Exness-MT5Trial9", trade_mode=1),
+    ],
+    ids=["missing", "wrong-server", "wrong-login", "non-demo"],
+)
+def test_account_value_reads_require_verified_demo_identity(monkeypatch, method, account):
+    mt5 = FakeMT5()
+    mt5.account = account
+    if account is not None:
+        account.balance = 500.0
+        account.equity = 500.0
+    broker = make_broker(monkeypatch, mt5)
+    with pytest.raises(RuntimeError):
+        getattr(broker, method)()
+    assert not mt5.sent
+@pytest.mark.parametrize(
+    ("method", "field"),
+    [("get_balance", "balance"), ("get_equity", "equity")],
+)
+@pytest.mark.parametrize(
+    "value",
+    [None, True, "500", -1.0, float("nan"), float("inf")],
+    ids=["missing", "bool", "string", "negative", "nan", "infinity"],
+)
+def test_account_value_reads_reject_invalid_values(monkeypatch, method, field, value):
+    mt5 = FakeMT5()
+    setattr(mt5.account, field, value)
+    broker = make_broker(monkeypatch, mt5)
+    with pytest.raises(RuntimeError):
+        getattr(broker, method)()
+@pytest.mark.parametrize(
+    ("method", "field"),
+    [("get_balance", "balance"), ("get_equity", "equity")],
+)
+def test_account_value_reads_accept_verified_numeric_values(monkeypatch, method, field):
+    mt5 = FakeMT5()
+    setattr(mt5.account, field, 500.0)
+    broker = make_broker(monkeypatch, mt5)
+    assert getattr(broker, method)() == 500.0

@@ -504,17 +504,37 @@ class ExnessMT5Broker(Broker):
             })
         return deals
 
-    def get_balance(self) -> float:
+    def _verified_account_value(self, field: str) -> float:
+        import math
         info = self._mt5.account_info()
         if info is None:
             raise RuntimeError("MT5 did not return the account.")
-        return float(info.balance)
+        login = getattr(info, "login", None)
+        mode = getattr(info, "trade_mode", None)
+        if (
+            type(login) is not int
+            or login != self.config.login
+            or getattr(info, "server", None) != self.config.server
+            or type(mode) is not int
+            or mode != self._mt5.ACCOUNT_TRADE_MODE_DEMO
+        ):
+            raise RuntimeError("Account value read blocked: demo account identity could not be verified.")
+        value = getattr(info, field, None)
+        if type(value) not in (int, float):
+            raise RuntimeError(f"Invalid account {field}.")
+        try:
+            value = float(value)
+        except (OverflowError, ValueError) as exc:
+            raise RuntimeError(f"Invalid account {field}.") from exc
+        if not math.isfinite(value) or value < 0:
+            raise RuntimeError(f"Invalid account {field}.")
+        return value
+
+    def get_balance(self) -> float:
+        return self._verified_account_value("balance")
 
     def get_equity(self) -> float:
-        info = self._mt5.account_info()
-        if info is None:
-            raise RuntimeError("MT5 did not return the account.")
-        return float(info.equity)
+        return self._verified_account_value("equity")
 
     def _connect(self) -> None:
         mt5 = self._mt5
