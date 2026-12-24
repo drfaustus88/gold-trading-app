@@ -91,3 +91,6 @@ data/live_trade_chart.html
 
 # All private runtime data and generated dashboards
 data/
+
+# Local Python virtual environments
+.venv-py312/
