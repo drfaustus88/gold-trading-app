@@ -1,6 +1,6 @@
 """Basic tests for core models."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from gold_trader.core.models import Bar, Side, Signal
 
@@ -23,7 +23,7 @@ def test_signal_creation():
         symbol="GC=F",
         side=Side.BUY,
         strength=0.8,
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(UTC),
         reason="test",
     )
     assert signal.side == Side.BUY
