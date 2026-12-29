@@ -10,7 +10,7 @@ def evidence(state=4, volume=0.01, duplicate=False, complete=True):
     order = {"ticket": 777, "comment": ATTEMPT["request_comment"], "symbol": "XAUUSDm", "magic": 88001, "type": 0, "state": state, "position_id": 999, "volume_initial": 0.01, "volume_current": 0.0}
     orders = [order, dict(order)] if duplicate else [order]
     deals = [] if state in (2, 5, 6) else [{"ticket": 888, "order": 777, "position_id": 999, "symbol": "XAUUSDm", "magic": 88001, "type": 0, "entry": 0, "volume": volume}]
-    return {"complete": complete, "account": dict(ACCOUNT), "orders": orders, "deals": deals, "positions": []}
+    return {"complete": complete, "account": dict(ACCOUNT), "orders": orders, "active_orders": [], "deals": deals, "positions": []}
 
 def reconcile(data, expected=ACCOUNT):
     return reconcile_attempt(ATTEMPT, data, expected, 88001, ORDER_TYPES, ORDER_STATES, (0, 2))
@@ -245,3 +245,81 @@ def test_multiple_opening_deals_with_conflicting_positions_stay_unresolved():
         dict(data["deals"][0], ticket=889, volume=0.005, position_id=1000),
     ]
     assert reconcile(data)["status"] == "UNRESOLVED"
+
+
+@pytest.mark.parametrize(
+    "ticket",
+    [None, True, False, 0, -1, "", "777", 777.0, 777.5],
+)
+def test_invalid_matching_order_ticket_stays_unresolved(ticket):
+    data = evidence()
+    data["orders"][0]["ticket"] = ticket
+    assert reconcile(data)["status"] == "UNRESOLVED"
+
+
+def test_reconciler_requires_active_order_evidence_list():
+    data = evidence()
+    del data["active_orders"]
+    result = reconcile(data)
+    assert result["status"] == "UNRESOLVED"
+    assert "active_orders" in result["reason"]
+
+
+def test_normalized_snapshot_reconciles_verified_fill():
+    now = datetime.now(timezone.utc)
+    data = evidence()
+    snapshot = {
+        "account": {
+            "server": ACCOUNT["server"],
+            "login": ACCOUNT["login"],
+            "trade_mode": 0,
+        },
+        "checked_at": now.isoformat(),
+        "orders": data["orders"],
+        "active_orders": [],
+        "opening_deals": data["deals"],
+        "positions": data["positions"],
+    }
+
+    normalized = normalize_mt5_snapshot(snapshot, 0, now=now)
+    result = reconcile(normalized)
+
+    assert normalized["complete"] is True
+    assert result["status"] == "FILLED"
+    assert result["order_id"] == "777"
+    assert result["deal_id"] == "888"
+    assert result["filled_lots"] == pytest.approx(0.01)
+
+
+def test_active_order_without_historical_fill_evidence_stays_unresolved():
+    now = datetime.now(timezone.utc)
+    active_order = {
+        "ticket": 779,
+        "comment": ATTEMPT["request_comment"],
+        "symbol": "XAUUSDm",
+        "magic": 88001,
+        "type": 0,
+        "state": 1,
+        "volume_initial": 0.01,
+        "volume_current": 0.01,
+    }
+    snapshot = {
+        "account": {
+            "server": ACCOUNT["server"],
+            "login": ACCOUNT["login"],
+            "trade_mode": 0,
+        },
+        "checked_at": now.isoformat(),
+        "orders": [],
+        "active_orders": [active_order],
+        "opening_deals": [],
+        "positions": [],
+    }
+
+    normalized = normalize_mt5_snapshot(snapshot, 0, now=now)
+    result = reconcile(normalized)
+
+    assert normalized["active_orders"] == [active_order]
+    assert normalized["orders"] == []
+    assert result["status"] == "UNRESOLVED"
+    assert "exactly one matching broker order" in result["reason"]
