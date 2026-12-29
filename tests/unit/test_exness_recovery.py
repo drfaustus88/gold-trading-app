@@ -41,6 +41,7 @@ def evidence(state=4, volume=0.01, duplicate=False):
         "account": dict(ACCOUNT),
         "orders": orders,
         "deals": deals,
+        "active_orders": [],
         "positions": [],
     }
 
