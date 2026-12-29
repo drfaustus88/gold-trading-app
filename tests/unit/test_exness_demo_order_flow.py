@@ -340,6 +340,7 @@ def test_get_positions_rejects_malformed_position_fields(
 def test_submission_snapshot_requires_all_mt5_history_sources(monkeypatch):
     mt5 = FakeMT5()
     mt5.positions_get = lambda: []
+    mt5.orders_get = lambda: []
     mt5.history_deals_get = lambda since, until: []
     mt5.history_orders_get = lambda since, until: None
     mt5.last_error = lambda: (-1, "history unavailable")
@@ -392,7 +393,19 @@ def test_submission_snapshot_success_filters_and_preserves_evidence(monkeypatch)
     wrong_symbol_order = SimpleNamespace(
         **{**vars(order), "ticket": 779, "symbol": "EURUSD"}
     )
+    active_order = SimpleNamespace(
+        **{**vars(order), "ticket": 780, "state": 1, "comment": "gdr-active-order"}
+    )
+    wrong_magic_active_order = SimpleNamespace(
+        **{**vars(active_order), "ticket": 781, "magic": 99999}
+    )
+    wrong_symbol_active_order = SimpleNamespace(
+        **{**vars(active_order), "ticket": 782, "symbol": "EURUSD"}
+    )
     mt5.positions_get = lambda: [position, wrong_position]
+    mt5.orders_get = lambda: [
+        active_order, wrong_magic_active_order, wrong_symbol_active_order
+    ]
     mt5.history_deals_get = lambda since, until: [
         opening_deal, reversal_deal, closing_deal,
         wrong_magic_deal, wrong_symbol_deal
@@ -408,6 +421,8 @@ def test_submission_snapshot_success_filters_and_preserves_evidence(monkeypatch)
         "trade_mode": mt5.ACCOUNT_TRADE_MODE_DEMO,
     }
     assert snapshot["checked_at"]
+    assert [row["ticket"] for row in snapshot["active_orders"]] == [780]
+    assert snapshot["active_orders"][0]["comment"] == "gdr-active-order"
     assert [row["ticket"] for row in snapshot["positions"]] == [999]
     assert [row["ticket"] for row in snapshot["opening_deals"]] == [888, 889]
     assert [row["ticket"] for row in snapshot["orders"]] == [777]
@@ -451,6 +466,7 @@ def test_submission_snapshot_rejects_unverified_account(monkeypatch, account):
     ("unavailable_source", "message"),
     [
         ("positions_get", "positions unavailable during reconciliation"),
+        ("orders_get", "active orders unavailable during reconciliation"),
         ("history_deals_get", "deal history unavailable during reconciliation"),
         ("history_orders_get", "order history unavailable during reconciliation"),
     ],
@@ -460,6 +476,7 @@ def test_submission_snapshot_rejects_each_unavailable_evidence_source(
 ):
     mt5 = FakeMT5()
     mt5.positions_get = lambda: []
+    mt5.orders_get = lambda: []
     mt5.history_deals_get = lambda since, until: []
     mt5.history_orders_get = lambda since, until: []
     setattr(mt5, unavailable_source, lambda *args: None)
