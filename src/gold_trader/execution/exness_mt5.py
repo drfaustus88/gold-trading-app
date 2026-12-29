@@ -389,10 +389,13 @@ class ExnessMT5Broker(Broker):
 
         now = datetime.now(timezone.utc)
         positions = mt5.positions_get()
+        active_orders = mt5.orders_get()
         deals = mt5.history_deals_get(since, now)
         orders = mt5.history_orders_get(since, now)
         if positions is None:
             raise RuntimeError(f"MT5 positions unavailable during reconciliation: {mt5.last_error()}")
+        if active_orders is None:
+            raise RuntimeError(f"MT5 active orders unavailable during reconciliation: {mt5.last_error()}")
         if deals is None:
             raise RuntimeError(f"MT5 deal history unavailable during reconciliation: {mt5.last_error()}")
         if orders is None:
@@ -417,6 +420,14 @@ class ExnessMT5Broker(Broker):
                 "trade_mode": int(account.trade_mode),
             },
             "checked_at": now.isoformat(),
+            "active_orders": [
+                {key: value(row, key) for key in (
+                    "ticket", "position_id", "type", "state", "volume_initial",
+                    "volume_current", "price_open", "sl", "tp", "time_setup",
+                    "magic", "comment", "symbol",
+                )}
+                for row in active_orders if matches(row)
+            ],
             "positions": [
                 {key: value(row, key) for key in (
                     "ticket", "identifier", "symbol", "type", "volume",
