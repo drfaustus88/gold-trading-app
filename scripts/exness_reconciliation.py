@@ -92,7 +92,7 @@ def _validate_evidence(evidence: dict[str, Any], expected_account: dict[str, Any
             raise ValueError(f"Broker account identity mismatch: {field}")
     if not isinstance(expected_account["login"], int) or isinstance(expected_account["login"], bool):
         raise ValueError("Expected account login must be an integer.")
-    for field in ("orders", "deals", "positions"):
+    for field in ("orders", "active_orders", "deals", "positions"):
         if not isinstance(evidence.get(field), list):
             raise ValueError(f"Missing or invalid broker evidence list: {field}")
 
@@ -279,8 +279,14 @@ def reconcile_attempt(
 
         order = matches[0]
         ticket = order.get("ticket")
-        if ticket is None:
-            return _unresolved("Matching broker order has no ticket.")
+        if (
+            not isinstance(ticket, int)
+            or isinstance(ticket, bool)
+            or ticket <= 0
+        ):
+            return _unresolved(
+                "Matching broker order has a missing or invalid positive-integer ticket."
+            )
         state_names = {v: k for k, v in order_states.items()}
         state = state_names.get(order.get("state"))
         if state is None:
