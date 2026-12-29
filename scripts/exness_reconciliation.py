@@ -193,7 +193,7 @@ def normalize_mt5_snapshot(
         raise ValueError("MT5 snapshot login must be a positive integer.")
     if account.get("trade_mode") != demo_trade_mode:
         raise ValueError("MT5 snapshot is not from the expected demo trade mode.")
-    for field in ("orders", "opening_deals", "positions"):
+    for field in ("orders", "opening_deals", "positions", "active_orders"):
         if not isinstance(snapshot.get(field), list):
             raise ValueError(f"MT5 snapshot is missing {field}.")
     return {
@@ -205,6 +205,7 @@ def normalize_mt5_snapshot(
         },
         "checked_at": captured.astimezone(timezone.utc).isoformat(),
         "orders": snapshot["orders"],
+        "active_orders": snapshot["active_orders"],
         "deals": snapshot["opening_deals"],
         "positions": snapshot["positions"],
     }
