@@ -323,3 +323,27 @@ def test_active_order_without_historical_fill_evidence_stays_unresolved():
     assert normalized["orders"] == []
     assert result["status"] == "UNRESOLVED"
     assert "exactly one matching broker order" in result["reason"]
+
+
+def test_normalized_terminal_rejection_without_opening_deals_reconciles_rejected():
+    now = datetime.now(timezone.utc)
+    data = evidence(state=5)
+    snapshot = {
+        "account": {
+            "server": ACCOUNT["server"],
+            "login": ACCOUNT["login"],
+            "trade_mode": 0,
+        },
+        "checked_at": now.isoformat(),
+        "orders": data["orders"],
+        "active_orders": [],
+        "opening_deals": [],
+        "positions": [],
+    }
+
+    normalized = normalize_mt5_snapshot(snapshot, 0, now=now)
+    result = reconcile(normalized)
+
+    assert result["status"] == "REJECTED"
+    assert result["order_id"] == "777"
+    assert result["deal_id"] is None
