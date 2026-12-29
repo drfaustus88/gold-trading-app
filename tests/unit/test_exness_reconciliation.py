@@ -54,11 +54,12 @@ def test_incomplete_evidence_stays_unresolved():
     assert reconcile(evidence(complete=False))["status"] == "UNRESOLVED"
 def test_snapshot_normalizer_maps_fields():
     now = datetime.now(timezone.utc)
-    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": now.isoformat(), "orders": [{"ticket": 777}], "opening_deals": [{"ticket": 888}], "positions": []}
+    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": now.isoformat(), "orders": [{"ticket": 777}], "active_orders": [{"ticket": 779}], "opening_deals": [{"ticket": 888}], "positions": []}
     result = normalize_mt5_snapshot(snapshot, 0, now=now)
     assert result["complete"] is True
     assert result["account"] == ACCOUNT
     assert result["orders"] == snapshot["orders"]
+    assert result["active_orders"] == snapshot["active_orders"]
     assert result["deals"] == snapshot["opening_deals"]
 
 @pytest.mark.parametrize("login", [True, False, 0, -1, "123456", None])
@@ -67,19 +68,34 @@ def test_snapshot_normalizer_rejects_invalid_login(login):
     snapshot = {
         "account": {"server": ACCOUNT["server"], "login": login, "trade_mode": 0},
         "checked_at": now.isoformat(),
-        "orders": [],
+        "orders": [], "active_orders": [],
         "opening_deals": [],
         "positions": [],
     }
     with pytest.raises(ValueError, match="login"):
         normalize_mt5_snapshot(snapshot, 0, now=now)
+
+@pytest.mark.parametrize("active_orders", [None, (), {}])
+def test_snapshot_normalizer_rejects_missing_or_invalid_active_orders(active_orders):
+    now = datetime.now(timezone.utc)
+    snapshot = {
+        "account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0},
+        "checked_at": now.isoformat(),
+        "orders": [],
+        "active_orders": active_orders,
+        "opening_deals": [],
+        "positions": [],
+    }
+    with pytest.raises(ValueError, match="active_orders"):
+        normalize_mt5_snapshot(snapshot, 0, now=now)
+
 @pytest.mark.parametrize("server", [None, "", "   ", 123])
 def test_snapshot_normalizer_rejects_invalid_server(server):
     now = datetime.now(timezone.utc)
     snapshot = {
         "account": {"server": server, "login": ACCOUNT["login"], "trade_mode": 0},
         "checked_at": now.isoformat(),
-        "orders": [],
+        "orders": [], "active_orders": [],
         "opening_deals": [],
         "positions": [],
     }
@@ -89,22 +105,22 @@ def test_snapshot_normalizer_rejects_invalid_server(server):
 @pytest.mark.parametrize("checked_at", [None, "", "not-a-date", "2026-12-14T10:00:00"])
 def test_snapshot_normalizer_rejects_missing_invalid_or_naive_timestamp(checked_at):
     now = datetime.now(timezone.utc)
-    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": checked_at, "orders": [], "opening_deals": [], "positions": []}
+    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": checked_at, "orders": [], "active_orders": [], "opening_deals": [], "positions": []}
     with pytest.raises(ValueError):
         normalize_mt5_snapshot(snapshot, 0, now=now)
 def test_snapshot_normalizer_rejects_stale_timestamp():
     now = datetime.now(timezone.utc)
-    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": (now - timedelta(seconds=121)).isoformat(), "orders": [], "opening_deals": [], "positions": []}
+    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": (now - timedelta(seconds=121)).isoformat(), "orders": [], "active_orders": [], "opening_deals": [], "positions": []}
     with pytest.raises(ValueError, match="stale"):
         normalize_mt5_snapshot(snapshot, 0, now=now)
 def test_snapshot_normalizer_rejects_future_timestamp():
     now = datetime.now(timezone.utc)
-    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": (now + timedelta(seconds=31)).isoformat(), "orders": [], "opening_deals": [], "positions": []}
+    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 0}, "checked_at": (now + timedelta(seconds=31)).isoformat(), "orders": [], "active_orders": [], "opening_deals": [], "positions": []}
     with pytest.raises(ValueError, match="future"):
         normalize_mt5_snapshot(snapshot, 0, now=now)
 def test_snapshot_normalizer_rejects_non_demo():
     now = datetime.now(timezone.utc)
-    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 1}, "checked_at": now.isoformat(), "orders": [], "opening_deals": [], "positions": []}
+    snapshot = {"account": {"server": ACCOUNT["server"], "login": ACCOUNT["login"], "trade_mode": 1}, "checked_at": now.isoformat(), "orders": [], "active_orders": [], "opening_deals": [], "positions": []}
     with pytest.raises(ValueError, match="demo trade mode"):
         normalize_mt5_snapshot(snapshot, 0, now=now)
 def test_duplicate_deal_ticket_stays_unresolved():
