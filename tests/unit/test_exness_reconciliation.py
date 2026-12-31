@@ -347,3 +347,39 @@ def test_normalized_terminal_rejection_without_opening_deals_reconciles_rejected
     assert result["status"] == "REJECTED"
     assert result["order_id"] == "777"
     assert result["deal_id"] is None
+
+
+@pytest.mark.parametrize('state', [2, 5, 6])
+def test_terminal_order_with_matching_active_order_stays_unresolved(state):
+    data = evidence(state=state)
+    data['active_orders'] = [dict(data['orders'][0], ticket=779, state=1, volume_current=0.01)]
+    result = reconcile(data)
+    assert result['status'] == 'UNRESOLVED'
+    assert 'active broker order' in result['reason'].lower()
+
+@pytest.mark.parametrize('state', [2, 5, 6])
+def test_terminal_order_with_matching_open_position_stays_unresolved(state):
+    data = evidence(state=state)
+    data['positions'] = [{'ticket': 999, 'identifier': 999, 'symbol': 'XAUUSDm', 'magic': 88001, 'type': 0, 'comment': ATTEMPT['request_comment'], 'volume': 0.01}]
+    result = reconcile(data)
+    assert result['status'] == 'UNRESOLVED'
+    assert 'open position' in result['reason'].lower()
+
+@pytest.mark.parametrize('field', ['active_orders', 'positions'])
+def test_malformed_conflicting_evidence_stays_unresolved(field):
+    data = evidence(state=5)
+    data[field] = [None]
+    assert reconcile(data)['status'] == 'UNRESOLVED'
+
+
+@pytest.mark.parametrize('field, record', [('active_orders', {'symbol': 'XAUUSDm', 'magic': 88001}), ('positions', {'symbol': 'XAUUSDm'})])
+def test_malformed_dictionary_evidence_blocks_filled_reconciliation(field, record):
+    data = evidence(state=4)
+    data[field] = [record]
+    assert reconcile(data)['status'] == 'UNRESOLVED'
+
+
+def test_unrelated_active_order_with_empty_comment_does_not_block_fill():
+    data = evidence(state=4)
+    data['active_orders'] = [{'comment': '', 'symbol': 'EURUSD', 'magic': 123, 'type': 0}]
+    assert reconcile(data)['status'] == 'FILLED'

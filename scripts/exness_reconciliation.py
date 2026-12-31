@@ -265,6 +265,37 @@ def reconcile_attempt(
             raise ValueError(
                 "MT5 opening-deal entry mapping must contain unique integer constants."
             )
+        for active_order in evidence["active_orders"]:
+            if not isinstance(active_order, dict):
+                raise ValueError("Invalid active-order evidence record.")
+            comment = active_order.get("comment")
+            symbol = active_order.get("symbol")
+            magic = active_order.get("magic")
+            order_type = active_order.get("type")
+            if (
+                not isinstance(comment, str)
+                or not isinstance(symbol, str)
+                or not symbol.strip()
+                or not isinstance(magic, int)
+                or isinstance(magic, bool)
+                or not isinstance(order_type, int)
+                or isinstance(order_type, bool)
+            ):
+                raise ValueError("Active-order evidence has invalid comment, symbol, magic, or type.")
+
+        for position in evidence["positions"]:
+            if not isinstance(position, dict):
+                raise ValueError("Invalid position evidence record.")
+            symbol = position.get("symbol")
+            magic = position.get("magic")
+            if (
+                not isinstance(symbol, str)
+                or not symbol.strip()
+                or not isinstance(magic, int)
+                or isinstance(magic, bool)
+            ):
+                raise ValueError("Position evidence has invalid symbol or magic.")
+
         matches = []
         for order in evidence["orders"]:
             if not isinstance(order, dict):
@@ -292,6 +323,17 @@ def reconcile_attempt(
         if state is None:
             return _unresolved("Broker order has an unrecognized state.")
 
+        for active_order in evidence["active_orders"]:
+            if (
+                active_order.get("comment") == a["request_comment"]
+                and active_order.get("symbol") == a["symbol"]
+                and active_order.get("magic") == expected_magic
+                and active_order.get("type") == order_types[a["side"]]
+            ):
+                return _unresolved(
+                    "Matching active broker order still exists; manual review required."
+                )
+
         linked = []
         for deal in evidence["deals"]:
             if not isinstance(deal, dict):
@@ -304,6 +346,13 @@ def reconcile_attempt(
         if state in {"CANCELED", "EXPIRED", "REJECTED"}:
             if linked:
                 return _unresolved("Terminal order conflicts with linked opening deals.")
+
+            for position in evidence["positions"]:
+                if position["symbol"] == a["symbol"] and position["magic"] == expected_magic:
+                    return _unresolved(
+                        "Terminal order conflicts with an open position for this symbol and magic."
+                    )
+
             return {
                 "status": state, "reason": "Unique terminal order; no linked opening deals.",
                 "bar_timestamp": a["bar_timestamp"], "order_id": str(ticket),
