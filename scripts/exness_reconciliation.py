@@ -300,10 +300,13 @@ def reconcile_attempt(
         for order in evidence["orders"]:
             if not isinstance(order, dict):
                 raise ValueError("Invalid order evidence record.")
+            order_type = order.get("type")
             if (order.get("comment") == a["request_comment"]
                 and order.get("symbol") == a["symbol"]
                 and order.get("magic") == expected_magic
-                and order.get("type") == order_types[a["side"]]):
+                and isinstance(order_type, int)
+                and not isinstance(order_type, bool)
+                and order_type == order_types[a["side"]]):
                 matches.append(order)
         if len(matches) != 1:
             return _unresolved(f"Expected exactly one matching broker order; found {len(matches)}.")
@@ -379,9 +382,12 @@ def reconcile_attempt(
         deal_ids = []
         position_ids = set()
         for deal in linked:
+            deal_type = deal.get("type")
             if (deal.get("symbol") != a["symbol"]
                 or deal.get("magic") != expected_magic
-                or deal.get("type") != order_types[a["side"]]
+                or not isinstance(deal_type, int)
+                or isinstance(deal_type, bool)
+                or deal_type != order_types[a["side"]]
                 or deal.get("entry") not in opening_deal_entries):
                 return _unresolved("Linked deal has conflicting symbol, magic, side, or entry.")
             amount = _number(deal.get("volume"))

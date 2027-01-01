@@ -173,6 +173,7 @@ def test_partial_fill_records_actual_volume(monkeypatch):
     order = broker.place_order(make_order())
 
     assert order.status is OrderStatus.PARTIALLY_FILLED
+    assert order.submission_attempted is True
     assert order.quantity == pytest.approx(0.005)
     assert order.filled_price == pytest.approx(2501.1)
 
@@ -191,6 +192,7 @@ def test_invalid_mt5_fill_details_are_not_recorded(monkeypatch, price, volume):
     order = broker.place_order(make_order())
 
     assert order.status is OrderStatus.UNKNOWN
+    assert order.submission_attempted is True
 
 
 def test_order_send_none_is_unknown_not_rejected(monkeypatch):
@@ -217,6 +219,19 @@ def test_explicit_broker_rejection_is_rejected(monkeypatch):
     broker = make_broker(monkeypatch, mt5)
     order = broker.place_order(make_order())
     assert order.status is OrderStatus.REJECTED
+    assert order.submission_attempted is True
+    assert len(mt5.sent) == 1
+
+
+def test_unknown_broker_retcode_remains_unknown(monkeypatch):
+    result = SimpleNamespace(retcode=10999, price=0.0, volume=0.0)
+    mt5 = FakeMT5(send_result=result)
+    broker = make_broker(monkeypatch, mt5)
+    order = broker.place_order(make_order())
+
+    assert order.status is OrderStatus.UNKNOWN
+    assert order.submission_attempted is True
+    assert len(mt5.sent) == 1
 
 
 def test_success_retcode_without_broker_ids_remains_unknown(monkeypatch):
@@ -228,6 +243,8 @@ def test_success_retcode_without_broker_ids_remains_unknown(monkeypatch):
     broker = make_broker(monkeypatch, mt5)
     order = broker.place_order(make_order())
     assert order.status is OrderStatus.UNKNOWN
+    assert order.submission_attempted is True
+    assert len(mt5.sent) == 1
 
 
 def test_positions_none_is_query_failure_not_empty_positions(monkeypatch):

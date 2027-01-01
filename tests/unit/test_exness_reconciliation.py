@@ -383,3 +383,42 @@ def test_unrelated_active_order_with_empty_comment_does_not_block_fill():
     data = evidence(state=4)
     data['active_orders'] = [{'comment': '', 'symbol': 'EURUSD', 'magic': 123, 'type': 0}]
     assert reconcile(data)['status'] == 'FILLED'
+
+
+def _sell_evidence():
+    data = evidence()
+    data["orders"][0]["type"] = 1
+    data["deals"][0]["type"] = 1
+    return data
+
+
+def test_boolean_sell_order_type_stays_unresolved():
+    data = _sell_evidence()
+    data["orders"][0]["type"] = True
+    result = reconcile_attempt(
+        dict(ATTEMPT, side="SELL"), data, ACCOUNT, 88001,
+        ORDER_TYPES, ORDER_STATES, (0, 2),
+    )
+    assert result["status"] == "UNRESOLVED"
+
+
+def test_boolean_sell_deal_type_stays_unresolved():
+    data = _sell_evidence()
+    data["deals"][0]["type"] = True
+    result = reconcile_attempt(
+        dict(ATTEMPT, side="SELL"), data, ACCOUNT, 88001,
+        ORDER_TYPES, ORDER_STATES, (0, 2),
+    )
+    assert result["status"] == "UNRESOLVED"
+
+
+def test_boolean_sell_active_order_type_stays_unresolved():
+    data = _sell_evidence()
+    data["active_orders"] = [
+        dict(data["orders"][0], ticket=779, state=1, volume_current=0.01, type=True)
+    ]
+    result = reconcile_attempt(
+        dict(ATTEMPT, side="SELL"), data, ACCOUNT, 88001,
+        ORDER_TYPES, ORDER_STATES, (0, 2),
+    )
+    assert result["status"] == "UNRESOLVED"
